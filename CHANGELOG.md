@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Hosted MCP now negotiates the protocol version (2025-06-18, 2025-03-26) instead of always answering 2025-03-26, and rejects unsupported `MCP-Protocol-Version` headers with 400.
+
 ## 0.3.13
 
 - Described every tool argument in the local (94) and hosted (18) MCP input schemas, from one shared description table with per-tool overrides, so agents know what to pass (e.g. `breakpoint_profiles` sizes, `output_dir` snapshot location, queue states).

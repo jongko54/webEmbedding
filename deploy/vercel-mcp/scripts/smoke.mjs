@@ -1,8 +1,39 @@
 import assert from "node:assert/strict";
-import { handleMcpPayload } from "../api/mcp.js";
+import { createServer } from "node:http";
+import handler, { handleMcpPayload } from "../api/mcp.js";
 
 const init = await handleMcpPayload({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} });
 assert.equal(init.result.serverInfo.name, "webembedding-remote-intake");
+
+for (const [requested, negotiated] of [
+  ["2025-06-18", "2025-06-18"],
+  ["2025-03-26", "2025-03-26"],
+  ["2099-01-01", "2025-06-18"],
+  [undefined, "2025-06-18"]
+]) {
+  const response = await handleMcpPayload({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: requested } });
+  assert.equal(response.result.protocolVersion, negotiated);
+}
+
+const server = createServer(handler);
+await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+try {
+  const post = async (method, version) => {
+    const response = await fetch(`http://127.0.0.1:${server.address().port}/mcp`, {
+      method: "POST",
+      headers: { "content-type": "application/json", ...(version ? { "mcp-protocol-version": version } : {}) },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params: {} })
+    });
+    return response.status;
+  };
+  assert.equal(await post("tools/list"), 200);
+  assert.equal(await post("tools/list", "2025-06-18"), 200);
+  assert.equal(await post("tools/list", "2025-03-26"), 200);
+  assert.equal(await post("tools/list", "2099-01-01"), 400);
+  assert.equal(await post("initialize", "2099-01-01"), 200);
+} finally {
+  server.close();
+}
 
 const listed = await handleMcpPayload({ jsonrpc: "2.0", id: 2, method: "tools/list", params: {} });
 const tools = listed.result.tools.map((tool) => tool.name);
