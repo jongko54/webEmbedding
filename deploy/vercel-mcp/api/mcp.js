@@ -1,5 +1,7 @@
 const SERVER_NAME = "webembedding-remote-intake";
 const SERVER_VERSION = "0.3.13";
+// Newest first; Streamable HTTP starts at 2025-03-26.
+const SUPPORTED_PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26"];
 const SERVER_ICONS = [
   { src: "https://webembedding-jongkos-mcp.vercel.app/icon.png", mimeType: "image/png", sizes: ["1024x1024"] },
   { src: "https://webembedding-jongkos-mcp.vercel.app/icon.svg", mimeType: "image/svg+xml", sizes: ["any"] }
@@ -703,6 +705,16 @@ async function callTool(params) {
   };
 }
 
+function negotiateProtocolVersion(requested) {
+  return SUPPORTED_PROTOCOL_VERSIONS.includes(requested) ? requested : SUPPORTED_PROTOCOL_VERSIONS[0];
+}
+
+// Clients echo the negotiated version after initialize; a missing header is allowed.
+function protocolHeaderIsSupported(request, payload) {
+  const version = request.headers["mcp-protocol-version"];
+  return !version || payload?.method === "initialize" || SUPPORTED_PROTOCOL_VERSIONS.includes(version);
+}
+
 async function handleRequest(message) {
   if (!message || typeof message !== "object" || Array.isArray(message)) {
     return { jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid request" } };
@@ -722,7 +734,7 @@ async function handleRequest(message) {
         jsonrpc: "2.0",
         id,
         result: {
-          protocolVersion: "2025-03-26",
+          protocolVersion: negotiateProtocolVersion(params?.protocolVersion),
           capabilities: { tools: {}, resources: {} },
           serverInfo: { name: SERVER_NAME, title: "webEmbedding", version: SERVER_VERSION, icons: SERVER_ICONS },
           instructions: SERVER_INSTRUCTIONS
@@ -825,6 +837,10 @@ export default async function handler(request, response) {
   try {
     const body = await readBody(request);
     const payload = JSON.parse(body || "null");
+    if (!protocolHeaderIsSupported(request, payload)) {
+      sendJson(response, 400, { error: "unsupported_protocol_version", supported: SUPPORTED_PROTOCOL_VERSIONS }, headers);
+      return;
+    }
     const result = await handleMcpPayload(payload);
     if (result === undefined || result === null) {
       sendJson(response, 202, undefined, headers);
