@@ -24,6 +24,7 @@ MANUAL_REVIEW_CODES = {
     "network-request-failures",
     "frame-documents-limited",
     "native-app-target-required",
+    "browser-capture-failed",
 }
 
 
@@ -218,6 +219,24 @@ def classify_pipeline_failure(context: dict[str, Any] | None) -> dict[str, Any]:
             action="request authenticated browser evidence, user screenshots, or native-app target evidence",
             evidence="route evidence_limit=public-web-app-gate",
         )
+    if runtime.get("available") is False and runtime.get("error"):
+        _add_issue(
+            issues,
+            code="browser-capture-failed",
+            severity="manual-review",
+            action="fix the browser runtime and rerun; see `web-embedding capabilities`",
+            evidence=str(runtime.get("error")),
+        )
+    session_check = _as_dict(payload.get("session_check"))
+    login_page_captured = session_check.get("status") == "login-page"
+    if login_page_captured:
+        _add_issue(
+            issues,
+            code="auth-session-missing",
+            severity="session-required",
+            action="rerun with a valid storage state or browser profile",
+            evidence=str(session_check.get("message")),
+        )
     if "native-app-deep-links" in critical_depths:
         _add_issue(
             issues,
@@ -234,7 +253,7 @@ def classify_pipeline_failure(context: dict[str, Any] | None) -> dict[str, Any]:
         or payload.get("user_data_dir")
     )
     storage_exported = bool(session.get("storageStateExported") or _as_dict(payload.get("artifacts")).get("storage_state_exported"))
-    if surface == "authenticated-app-surface" and not session_input:
+    if surface == "authenticated-app-surface" and not session_input and not login_page_captured:
         code = "session-storage-export-only" if storage_exported else "auth-session-missing"
         _add_issue(
             issues,

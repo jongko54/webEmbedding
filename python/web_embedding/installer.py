@@ -1278,7 +1278,9 @@ def command_clone(args: argparse.Namespace) -> int:
     )
     payload = result if args.full_json else compact_clone_result(result)
     print(json.dumps(payload, indent=2))
-    return 0
+    for warning in result.get("warnings") or []:
+        print(f"warning: {warning}", file=sys.stderr)
+    return 1 if result.get("status") == "failed" else 0
 
 
 def compact_scaffold_result(result: dict[str, Any]) -> dict[str, Any]:

@@ -678,10 +678,12 @@ def _png_fingerprint_numpy(decoded: dict[str, Any]) -> dict[str, Any] | None:
 
         rows_grid = row_grid[y0:y1].T
         rows_pixel = row_pixel[y0:y1].T
-        for index, values in enumerate((luma, weight)):
-            grid_sums[index] += rows_grid @ (values @ col_grid)
-        for index, values in enumerate((luma, red, green, blue, weight)):
-            pixel_sums[index] += rows_pixel @ (values @ col_pixel)
+        # macOS Accelerate raises spurious FP warnings for matmul on finite input.
+        with np.errstate(divide="ignore", over="ignore", invalid="ignore"):
+            for index, values in enumerate((luma, weight)):
+                grid_sums[index] += rows_grid @ (values @ col_grid)
+            for index, values in enumerate((luma, red, green, blue, weight)):
+                pixel_sums[index] += rows_pixel @ (values @ col_pixel)
 
     if opaque_pixels == 0:
         return None
@@ -1979,8 +1981,8 @@ def _dom_stats(content: Any) -> dict[str, Any]:
             "shadow_root_count": 0,
             "frame_document_count": 0,
             "inaccessible_frame_count": 0,
-            "shadow_host_tags": set(),
-            "frame_sources": set(),
+            "shadow_host_tags": [],
+            "frame_sources": [],
         }
 
     node_count = 0

@@ -5,15 +5,15 @@ from __future__ import annotations
 import base64
 import json
 import re
-import shutil
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
-from .acquisition import discover_embed_candidates, inspect_reference, trace_runtime_sources
+from .acquisition import inspect_reference, trace_runtime_sources
 from .constants import BREAKPOINT_PROFILES, CAPTURE_SCHEMA_VERSION
 from .failure_taxonomy import network_replay_readiness
 from .policy import classify_clone_mode
+from .session_check import check_captured_page
 
 
 SENSITIVE_NETWORK_KEY_RE = re.compile(
@@ -40,15 +40,20 @@ def capture_reference_bundle(
     exact_requested: bool = True,
     license_text: str | None = None,
     source_signals: list[str] | None = None,
+    passive: bool = False,
 ) -> dict[str, Any]:
-    static = inspect_reference(url, timeout_seconds=timeout_seconds)
+    session_supplied = bool(user_data_dir or storage_state_path)
+    static = inspect_reference(url, timeout_seconds=timeout_seconds, tolerate_fetch_error=session_supplied)
+    if session_supplied:
+        # This fetch has no session, so an iframe of what it saw would show the login page.
+        static["candidate_urls"] = [item for item in static.get("candidate_urls") or [] if item.get("kind") != "direct-iframe"]
     site_profile = static.get("site_profile", {}) if isinstance(static.get("site_profile"), dict) else {}
     route_hints = site_profile.get("route_hints", {}) if isinstance(site_profile.get("route_hints"), dict) else {}
     critical_depths = route_hints.get("critical_depths", []) if isinstance(route_hints.get("critical_depths"), list) else []
     critical_depth_set = {str(depth) for depth in critical_depths if isinstance(depth, str)}
     capture_html = bool(capture_html or "runtime-html" in critical_depth_set)
     capture_screenshot = bool(capture_screenshot or critical_depth_set.intersection({"canvas-surface", "app-gate-evidence"}))
-    candidates = discover_embed_candidates(url, timeout_seconds=timeout_seconds)["candidates"]
+    candidates = static.get("candidate_urls") or []
     merged_source_signals = list(
         dict.fromkeys(
             [
@@ -88,7 +93,9 @@ def capture_reference_bundle(
         runtime_output_dir=runtime_output_dir,
         breakpoint_name="primary",
         capture_snapshot=bool(exact_requested and capture_html and runtime_output_dir),
+        passive=passive,
     )
+    bundle_payload["session_check"] = check_captured_page(url, bundle_payload["runtime"], session_supplied=session_supplied)
 
     if breakpoint_requests:
         def capture_variant(request: dict[str, Any]) -> dict[str, Any]:
@@ -109,6 +116,7 @@ def capture_reference_bundle(
                 viewport_height=request["height"],
                 runtime_output_dir=variant_output_dir,
                 breakpoint_name=request["name"],
+                passive=passive,
             )
             if variant_output_dir:
                 variant_persisted = persist_capture_bundle(variant_output_dir, variant_bundle)
@@ -116,7 +124,8 @@ def capture_reference_bundle(
             return _summarize_breakpoint_variant(request["name"], variant_bundle)
 
         # Each variant is an independent browser subprocess, so threads parallelize them.
-        with ThreadPoolExecutor(max_workers=len(breakpoint_requests)) as executor:
+        # Chrome locks a profile directory, so captures that share one run in turn.
+        with ThreadPoolExecutor(max_workers=1 if user_data_dir else len(breakpoint_requests)) as executor:
             variant_summaries = list(executor.map(capture_variant, breakpoint_requests))
 
         fully_captured = all(summary.get("available") for summary in variant_summaries)
@@ -188,21 +197,19 @@ def _build_capture_bundle(
     runtime_output_dir: Path | None,
     breakpoint_name: str,
     capture_snapshot: bool = False,
+    passive: bool = False,
 ) -> dict[str, Any]:
-    derived_storage_state_output_path = storage_state_output_path
-    if runtime_output_dir and not derived_storage_state_output_path:
-        derived_storage_state_output_path = str(runtime_output_dir / "session" / "storage-state.json")
-
     runtime_request = {
         "user_data_dir": user_data_dir,
         "storage_state_path": storage_state_path,
-        "storage_state_output_path": derived_storage_state_output_path,
+        "storage_state_output_path": storage_state_output_path,
         "capture_html": capture_html,
         "capture_screenshot": capture_screenshot,
         "viewport_width": viewport_width,
         "viewport_height": viewport_height,
         "output_dir": str(runtime_output_dir) if runtime_output_dir else None,
         "breakpoint_name": breakpoint_name,
+        "passive": bool(passive or user_data_dir or storage_state_path),
     }
     runtime = (
         trace_runtime_sources(
@@ -210,12 +217,13 @@ def _build_capture_bundle(
             wait_seconds=wait_seconds,
             user_data_dir=user_data_dir,
             storage_state_path=storage_state_path,
-            storage_state_output_path=derived_storage_state_output_path,
+            storage_state_output_path=storage_state_output_path,
             capture_html=capture_html,
             capture_screenshot=capture_screenshot,
             viewport_width=viewport_width,
             viewport_height=viewport_height,
             snapshot_dir=str(runtime_output_dir / "snapshot") if capture_snapshot and runtime_output_dir else None,
+            passive=passive,
         )
         if include_runtime_trace
         else {"available": False, "skipped": True, "session": runtime_request}
@@ -243,8 +251,9 @@ def _build_capture_bundle(
         "interaction replay trace",
         "asset manifest",
         "viewport screenshot set",
-        "exported storage state",
     ]
+    if storage_state_output_path:
+        gaps.append("exported storage state")
     if dom_capture.get("available"):
         gaps = [gap for gap in gaps if gap != "DOM snapshot"]
     if accessibility_capture.get("available"):
@@ -281,7 +290,7 @@ def _build_capture_bundle(
                 "screenshot": bool(screenshot_capture.get("available")),
                 "screenshot_requested": capture_screenshot,
                 "storage_state_exported": bool(runtime_session.get("storageStateExported")),
-                "storage_state_output_requested": bool(derived_storage_state_output_path),
+                "storage_state_output_requested": bool(storage_state_output_path),
                 "dom_snapshot": bool(dom_capture.get("available")),
                 "accessibility_tree": bool(accessibility_capture.get("available")),
                 "computed_styles": bool(styles_capture.get("available")),
@@ -338,7 +347,7 @@ def _summarize_breakpoint_variant(name: str, bundle_payload: dict[str, Any]) -> 
 
 def persist_capture_bundle(output_dir: Path, bundle_payload: dict[str, Any]) -> dict[str, Any]:
     output_dir.mkdir(parents=True, exist_ok=True)
-    for subdir in ["static", "runtime", "dom", "screenshots", "session", "provenance", "accessibility", "styles", "network", "assets", "interactions"]:
+    for subdir in ["static", "runtime", "dom", "screenshots", "provenance", "accessibility", "styles", "network", "assets", "interactions"]:
         (output_dir / subdir).mkdir(parents=True, exist_ok=True)
 
     persisted: dict[str, Any] = {
@@ -537,9 +546,8 @@ def persist_capture_bundle(output_dir: Path, bundle_payload: dict[str, Any]) -> 
     session = runtime.get("session", {}) if isinstance(runtime, dict) else {}
     storage_state_output_path = session.get("storageStateOutputPath")
     if storage_state_output_path and Path(storage_state_output_path).exists():
-        target = output_dir / "session" / "storage-state.json"
-        if Path(storage_state_output_path).resolve() != target.resolve():
-            shutil.copy2(storage_state_output_path, target)
+        # Live cookies stay only where the caller asked for them.
+        target = Path(storage_state_output_path).resolve()
         persisted["files"]["storage_state"] = str(target)
         bundle_payload["bundle"]["captured_artifacts"]["session"] = {
             "storage_state_exported": True,
