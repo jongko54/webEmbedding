@@ -1106,6 +1106,7 @@ def run_rebuild_self_verify(
                             breakpoint_profiles=breakpoint_profiles if isinstance(breakpoint_profiles, list) else [],
                             output_dir=str(rendered_capture_dir),
                             exact_requested=False,
+                            passive=bool(primary_request.get("passive")),
                         )
                 else:
                     preview_url = f"{base_url}/{entrypoint.relative_to(rebuild_root).as_posix()}"
@@ -1121,6 +1122,7 @@ def run_rebuild_self_verify(
                         breakpoint_profiles=breakpoint_profiles if isinstance(breakpoint_profiles, list) else [],
                         output_dir=str(rendered_capture_dir),
                         exact_requested=False,
+                        passive=bool(primary_request.get("passive")),
                     )
             except Exception as exc:  # noqa: BLE001
                 runtime_error = str(exc)

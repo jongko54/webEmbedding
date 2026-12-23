@@ -93,6 +93,7 @@ def _write_pipeline_run_manifest(
                 "dom": captures.get("dom", {}) if isinstance(captures.get("dom"), dict) else {},
             },
             "evidence_limitations": reproduction.get("evidence_limitations"),
+            "session_check": capture_bundle.get("session_check"),
             "artifacts": (capture_bundle.get("bundle", {}) or {}).get("artifacts", {}),
         }
     )
@@ -185,8 +186,20 @@ def clone_reference_url(
         reproduction=reproduction,
     )
     exact_reuse = reproduction.get("exact_reuse")
+    session_check = capture_bundle.get("session_check") or {}
+    runtime = capture_bundle.get("runtime") or {}
+    capture_error = None
+    if include_runtime_trace and not runtime.get("available"):
+        capture_error = f"Browser capture did not run: {runtime.get('error') or runtime.get('raw_output') or 'unknown error'}"
+    # Without a capture only an embed is a usable result; an expired session never is.
+    failed = bool(capture_error and not exact_reuse) or bool(
+        session_check.get("session_supplied") and session_check.get("status") == "login-page"
+    )
     return {
         "url": url,
+        "status": "failed" if failed else "ok",
+        "warnings": [message for message in (capture_error, session_check.get("message")) if message],
+        "session_check": session_check,
         "policy_mode": capture_bundle.get("policy", {}).get("mode"),
         "next_action": reproduction.get("next_action"),
         "coverage": reproduction.get("coverage"),

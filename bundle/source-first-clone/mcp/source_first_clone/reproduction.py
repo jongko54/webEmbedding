@@ -11,6 +11,7 @@ from .capture_bundle import capture_reference_bundle
 from .planning import plan_reproduction_path
 from .repair_scaffold import build_repair_scaffold
 from .rebuild_scaffold import build_rebuild_scaffold, persist_rebuild_scaffold
+from .session_check import captured_login_page, session_was_supplied
 from .self_verify import (
     _breakpoint_ready_count,
     _self_verify_rank,
@@ -232,6 +233,8 @@ def _capture_artifact_flags(capture_bundle: dict[str, Any]) -> dict[str, bool]:
 
 
 def _has_session_input(capture_bundle: dict[str, Any]) -> bool:
+    if captured_login_page(capture_bundle):
+        return False
     runtime = capture_bundle.get("runtime", {}) if isinstance(capture_bundle.get("runtime"), dict) else {}
     session = runtime.get("session", {}) if isinstance(runtime.get("session"), dict) else {}
     session_request = capture_bundle.get("session_request", {}) if isinstance(capture_bundle.get("session_request"), dict) else {}
@@ -432,10 +435,12 @@ def collect_reuse_candidates(capture_bundle: dict[str, Any]) -> list[dict[str, A
 
     static = capture_bundle.get("static", {})
     frame_policy = static.get("frame_policy", {}) if isinstance(static, dict) else {}
-    if frame_policy.get("embeddable") is True and static.get("final_url") and should_reuse_direct_iframe(static.get("final_url"), static.get("platform")):
+    # An iframe would show the visitor a login page, not the captured session.
+    private_page = session_was_supplied(capture_bundle.get("session_request")) or captured_login_page(capture_bundle)
+    if not private_page and frame_policy.get("embeddable") is True and static.get("final_url") and should_reuse_direct_iframe(static.get("final_url"), static.get("platform")):
         add(static["final_url"], "static.frame_policy", "direct-iframe")
     for item in static.get("candidate_urls", []) or []:
-        if isinstance(item, dict):
+        if isinstance(item, dict) and not (private_page and item.get("kind") == "direct-iframe"):
             add(item.get("url"), "static", item.get("kind"))
 
     runtime = capture_bundle.get("runtime", {})

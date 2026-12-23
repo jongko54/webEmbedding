@@ -1,6 +1,6 @@
 {
   "name": "web-embedding",
-  "version": "0.3.13",
+  "version": "0.3.14",
   "mcpName": "io.github.jongko54/web-embedding",
   "description": "MCP server + Skill that clones any web page from its URL into a verified offline HTML copy, embed, or rebuild for AI coding agents (Claude Code, Codex, Cursor).",
   "type": "module",
@@ -69,6 +69,7 @@
     "scripts/check_benchmark_report.py",
     "scripts/check_benchmark_evidence.py",
     "scripts/check_job_queue_smoke.py",
+    "scripts/check_session_capture_smoke.py",
     "scripts/check_har_replay_smoke.py",
     "scripts/benchmark_authenticated_corpus.py",
     "scripts/summarize_benchmark_scores.py",
@@ -111,6 +112,7 @@
     "check:benchmark-routes:local": "python3 ./scripts/benchmark_routes.py --urls-file docs/universal-benchmark-corpus.txt --corpus-name universal-route-corpus --out ./.tmp/universal-route-benchmark --timeout-seconds 20 && python3 ./scripts/check_benchmark_report.py --report ./.tmp/universal-route-benchmark/universal-route-report.json --expectations docs/universal-benchmark-expectations.json",
     "check:benchmark-evidence:local": "python3 ./scripts/check_benchmark_evidence.py",
     "check:job-queue:local": "python3 ./scripts/check_job_queue_smoke.py",
+    "check:session-capture:local": "python3 ./scripts/check_session_capture_smoke.py",
     "check:har-replay:local": "python3 ./scripts/check_har_replay_smoke.py",
     "check:authenticated-corpus:local": "python3 ./scripts/benchmark_authenticated_corpus.py --manifest docs/authenticated-dashboard-corpus.example.json --validate-only --out ./.tmp/authenticated-dashboard-corpus-validate",
     "classify:pipeline-failures": "python3 ./scripts/classify_pipeline_failures.py",

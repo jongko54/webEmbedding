@@ -48,12 +48,34 @@ def should_promote_direct_iframe(final_url: str, platform_adapter: dict[str, Any
     return True
 
 
+def node_environment() -> dict[str, str]:
+    """Environment for `node -`, which otherwise resolves playwright-core only from the caller's cwd."""
+    env = os.environ.copy()
+    paths = [item for item in env.get("NODE_PATH", "").split(os.pathsep) if item]
+    # Our own package first, then a globally installed one for plugin copies that ship without node_modules.
+    origins = [Path(__file__).resolve()]
+    installed_cli = shutil.which("web-embedding")
+    if installed_cli:
+        origins.append(Path(installed_cli).resolve())
+    for origin in origins:
+        for parent in origin.parents:
+            modules = parent / "node_modules"
+            if (modules / "playwright-core").is_dir() or (modules / "playwright").is_dir():
+                if str(modules) not in paths:
+                    paths.append(str(modules))
+                break
+    if paths:
+        env["NODE_PATH"] = os.pathsep.join(paths)
+    return env
+
+
 def detect_runtime_capabilities() -> dict[str, Any]:
     node_path = shutil.which("node")
-    resolved_browser = os.environ.get("WEB_EMBEDDING_CHROME_PATH")
-    if resolved_browser and not Path(resolved_browser).exists():
-        resolved_browser = None
-    if not resolved_browser:
+    configured_browser = os.environ.get("WEB_EMBEDDING_CHROME_PATH")
+    configured_browser_missing = bool(configured_browser and not Path(configured_browser).exists())
+    resolved_browser = None if configured_browser_missing else configured_browser
+    # A wrong WEB_EMBEDDING_CHROME_PATH fails the capture, so report it instead of falling back.
+    if not resolved_browser and not configured_browser_missing:
         for candidate in DEFAULT_BROWSER_PATHS:
             if Path(candidate).exists():
                 resolved_browser = candidate
@@ -77,13 +99,16 @@ def detect_runtime_capabilities() -> dict[str, Any]:
         return report
 
     node_script = r"""
-const out = { playwright: false, playwrightCore: false, versions: {} };
+const fs = require("fs");
+const out = { playwright: false, playwrightCore: false, versions: {}, bundledBrowser: null };
 for (const mod of ["playwright", "playwright-core"]) {
   try {
     const pkg = require(mod + "/package.json");
     out.versions[mod] = pkg.version || null;
     if (mod === "playwright") out.playwright = true;
     if (mod === "playwright-core") out.playwrightCore = true;
+    const executable = require(mod).chromium.executablePath();
+    if (!out.bundledBrowser && executable && fs.existsSync(executable)) out.bundledBrowser = executable;
   } catch (error) {
     void error;
   }
@@ -95,6 +120,7 @@ console.log(JSON.stringify(out));
         capture_output=True,
         text=True,
         check=False,
+        env=node_environment(),
     )
     payload = completed.stdout.strip()
     if payload:
@@ -103,6 +129,9 @@ console.log(JSON.stringify(out));
             report["playwright_installed"] = bool(parsed.get("playwright"))
             report["playwright_core_installed"] = bool(parsed.get("playwrightCore"))
             report["versions"] = parsed.get("versions", {})
+            if not resolved_browser and not configured_browser_missing and parsed.get("bundledBrowser"):
+                report["browser_path"] = parsed["bundledBrowser"]
+                report["browser_available"] = True
         except json.JSONDecodeError:
             report["raw_runtime_probe"] = payload
 
@@ -114,7 +143,11 @@ console.log(JSON.stringify(out));
 
     if not report["browser_available"]:
         report["missing_dependencies"].append("browser binary")
-        report["install_hints"].append("Set WEB_EMBEDDING_CHROME_PATH or install Chrome/Chromium.")
+        report["install_hints"].append(
+            f"WEB_EMBEDDING_CHROME_PATH points to a missing file: {configured_browser}"
+            if configured_browser_missing
+            else "Set WEB_EMBEDDING_CHROME_PATH or install Chrome/Chromium."
+        )
 
     report["capture_ready"] = bool(report["node_installed"] and (report["playwright_installed"] or report["playwright_core_installed"]) and report["browser_available"])
     return report
@@ -333,12 +366,13 @@ def drop_blocked_self_iframe(candidates: list[dict[str, Any]], final_url: str, f
     ]
 
 
-def inspect_reference(url: str, timeout_seconds: int = 20) -> dict[str, Any]:
+def inspect_reference(url: str, timeout_seconds: int = 20, tolerate_fetch_error: bool = False) -> dict[str, Any]:
+    # tolerate_fetch_error: with a supplied session the browser may reach a page that answers 401/403 here.
     try:
         fetched = fetch_url(url, timeout_seconds=timeout_seconds)
     except (HTTPError, URLError) as error:
         fallback = build_platform_only_inspection(url, error=error)
-        if fallback.get("platform") != "generic":
+        if tolerate_fetch_error or fallback.get("platform") != "generic":
             return fallback
         raise
     html = fetched["html"]
@@ -434,6 +468,9 @@ const viewportWidth = Number(runtimeArgs[7] || "1440");
 const viewportHeight = Number(runtimeArgs[8] || "1200");
 const storageStateOutputPath = runtimeArgs[9] || "";
 const snapshotDir = runtimeArgs[10] || "";
+// Passive captures observe only: no clicks and no typing on the live page.
+const passiveCapture = String(runtimeArgs[11] || "false") === "true";
+const sessionSupplied = Boolean(userDataDir || storageStatePath);
 const fs = require("fs");
 const path = require("path");
 let playwright;
@@ -589,6 +626,61 @@ function recordAuthoredInlineStyles() {
   }).observe(document, { subtree: true, attributes: true, attributeFilter: ["style"], attributeOldValue: true });
 }
 
+// Runs before any evidence is read, so secrets never reach the HTML, snapshot, screenshots, or traces.
+function redactSensitiveFields(options) {
+  const counts = { passwordFieldCount: 0, visiblePasswordFieldCount: 0, redactedFieldCount: 0 };
+  const visit = (root) => {
+    for (const element of root.querySelectorAll("*")) {
+      if (element.shadowRoot) visit(element.shadowRoot);
+      if (options.sessionSupplied && element.localName === "meta" && /csrf|xsrf|token|nonce/i.test(element.getAttribute("name") || "")) {
+        element.setAttribute("content", "");
+        counts.redactedFieldCount += 1;
+      }
+      if (options.sessionSupplied && element.localName === "script" && element.textContent) {
+        // Already executed; inline state often carries tokens and account data.
+        element.textContent = "";
+        counts.redactedFieldCount += 1;
+      }
+      if (element.localName !== "input") continue;
+      const type = String(element.getAttribute("type") || "").toLowerCase();
+      const autocomplete = String(element.getAttribute("autocomplete") || "").toLowerCase();
+      if (type === "password") {
+        const box = element.getBoundingClientRect();
+        counts.passwordFieldCount += 1;
+        if (box.width > 1 && box.height > 1 && getComputedStyle(element).visibility !== "hidden") {
+          counts.visiblePasswordFieldCount += 1;
+        }
+      }
+      const sensitive = type === "password"
+        || /(^|\s)(current-password|new-password|one-time-code|cc-number|cc-csc|cc-exp\S*)(\s|$)/.test(autocomplete)
+        || (options.sessionSupplied && type === "hidden");
+      if (sensitive && (element.value || element.hasAttribute("value"))) {
+        element.value = "";
+        element.removeAttribute("value");
+        counts.redactedFieldCount += 1;
+      }
+    }
+  };
+  visit(document);
+  return counts;
+}
+
+async function redactPage(page) {
+  const totals = { passwordFieldCount: 0, visiblePasswordFieldCount: 0, redactedFieldCount: 0 };
+  for (const frame of page.frames()) {
+    const counts = await frame.evaluate(redactSensitiveFields, { sessionSupplied }).catch((error) => {
+      // A frame that cannot be cleaned must not be captured silently; the main frame always can.
+      if (frame === page.mainFrame()) throw error;
+      return null;
+    });
+    if (!counts) continue;
+    totals.passwordFieldCount += counts.passwordFieldCount;
+    totals.redactedFieldCount += counts.redactedFieldCount;
+    if (frame === page.mainFrame()) totals.visiblePasswordFieldCount = counts.visiblePasswordFieldCount;
+  }
+  return totals;
+}
+
 function collectSnapshotAssets(page) {
   const entries = new Map();
   let totalBytes = 0;
@@ -682,7 +774,7 @@ function serializeSnapshotDocument(options) {
     return local ? `${local}${fragment}` : `${parsed.href}${fragment}`;
   };
   const rewriteCssUrls = (cssText, base) => String(cssText || "")
-    .replace(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)'"\s]+))\s*\)/g, (match, dq, sq, bare) => {
+    .replace(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^)'"\s]+))\s*\)/gi, (match, dq, sq, bare) => {
       const raw = dq !== undefined ? dq : (sq !== undefined ? sq : bare);
       if (/^(data:|#)/i.test(raw)) return match;
       return `url("${resolveUrl(raw, base).replace(/"/g, "%22")}")`;
@@ -778,12 +870,25 @@ function serializeSnapshotDocument(options) {
       return text ? styleTag(text, " data-web-embedding-adopted") : "";
     }).join("");
   };
-  const rewriteSrcset = (value) => String(value || "").split(",").map((candidate) => {
-    const parts = candidate.trim().split(/\s+/);
-    if (!parts[0]) return "";
-    parts[0] = resolveUrl(parts[0]);
-    return parts.join(" ");
-  }).filter(Boolean).join(", ");
+  // URLs may contain commas (image CDNs, data:), so a URL runs to the next whitespace, not the next comma.
+  const rewriteSrcset = (value) => {
+    const candidates = [];
+    let rest = String(value || "").replace(/^[\s,]+/, "");
+    while (rest) {
+      const url = rest.match(/^\S+/)[0];
+      rest = rest.slice(url.length);
+      let descriptor = "";
+      if (!url.endsWith(",")) {
+        const match = rest.match(/^[^,]*/)[0];
+        descriptor = match.trim();
+        rest = rest.slice(match.length);
+      }
+      const resolved = resolveUrl(url.replace(/,+$/, ""));
+      candidates.push(descriptor ? `${resolved} ${descriptor}` : resolved);
+      rest = rest.replace(/^[\s,]+/, "");
+    }
+    return candidates.join(", ");
+  };
 
   // JS layout (masonry, equal heights, carousels) writes pixel geometry that is only valid at the
   // capture viewport. Keep it, but scope it to that viewport width and fall back to authored styles
@@ -3044,7 +3149,7 @@ function diffInteractionStates(before, after) {
 }
 
 function isSafeToggleCandidate(candidate) {
-  if (!candidate || candidate.href) {
+  if (passiveCapture || !candidate || candidate.href) {
     return false;
   }
   if (candidate.inForm) {
@@ -3114,29 +3219,11 @@ async function captureAccessibilitySnapshot(context, page) {
 
   try {
     if (userDataDir) {
-      sessionMode = storageStatePath ? "persistent-with-storage-state" : "persistent";
-      const launchOptions = buildLaunchOptions();
-      if (storageStatePath) {
-        launchOptions.storageState = storageStatePath;
-      }
-      try {
-        context = await playwright.chromium.launchPersistentContext(userDataDir, {
-          ...launchOptions,
-          viewport: { width: viewportWidth, height: viewportHeight },
-        });
-        storageStateApplied = Boolean(storageStatePath);
-      } catch (firstError) {
-        if (!storageStatePath) {
-          throw firstError;
-        }
-        storageStateError = firstError.message;
-        context = await playwright.chromium.launchPersistentContext(userDataDir, {
-          ...buildLaunchOptions(),
-          viewport: { width: viewportWidth, height: viewportHeight },
-        });
-        sessionMode = "persistent";
-        storageStateApplied = false;
-      }
+      sessionMode = "persistent";
+      context = await playwright.chromium.launchPersistentContext(userDataDir, {
+        ...buildLaunchOptions(),
+        viewport: { width: viewportWidth, height: viewportHeight },
+      });
     } else {
       browser = await playwright.chromium.launch(buildLaunchOptions());
       const newContextOptions = { ...contextOptions };
@@ -3549,6 +3636,7 @@ async function captureAccessibilitySnapshot(context, page) {
 
     await page.goto(pageUrl, { waitUntil: "domcontentloaded", timeout: 90000 });
     const readiness = await settlePage(page, networkActivity, waitSeconds);
+    const pageSignals = await redactPage(page);
     const navigationTiming = await page.evaluate(() => {
       const navEntry = performance && typeof performance.getEntriesByType === "function"
         ? performance.getEntriesByType("navigation")[0] || null
@@ -5446,7 +5534,7 @@ async function captureAccessibilitySnapshot(context, page) {
         }
       }
 
-      if (candidate.inputCapable) {
+      if (candidate.inputCapable && !passiveCapture) {
         const typeValue = safeReplayValue(candidate);
         let beforeTypeState = null;
         let afterTypeState = null;
@@ -5920,6 +6008,8 @@ async function captureAccessibilitySnapshot(context, page) {
       try {
         fs.mkdirSync(path.dirname(storageStateOutputPath), { recursive: true });
         await context.storageState({ path: storageStateOutputPath });
+        // The file holds live cookies.
+        fs.chmodSync(storageStateOutputPath, 0o600);
         storageStateExported = true;
       } catch (storageStateWriteError) {
         storageStateExportError = storageStateWriteError.message;
@@ -5944,6 +6034,8 @@ async function captureAccessibilitySnapshot(context, page) {
       networkHits: hits.slice(0, 200),
       htmlMatches: [...new Set(htmlMatches)].slice(0, 200),
       readiness,
+      pageSignals,
+      passiveCapture,
       captures: {
         snapshot,
         dom: {
@@ -6059,12 +6151,23 @@ def trace_runtime_sources(
     viewport_width: int = 1440,
     viewport_height: int = 1200,
     snapshot_dir: str | None = None,
+    passive: bool = False,
 ) -> dict[str, Any]:
     url = assert_http_url(url)
+    # Replaying clicks inside a logged-in session could change the account.
+    passive = bool(passive or user_data_dir or storage_state_path)
+    configured_browser = os.environ.get("WEB_EMBEDDING_CHROME_PATH")
+    precondition_error = None
     if shutil.which("node") is None:
+        precondition_error = "node is not installed. Install Node.js 18+ to enable browser capture."
+    elif configured_browser and not Path(configured_browser).exists():
+        precondition_error = f"WEB_EMBEDDING_CHROME_PATH points to a missing file: {configured_browser}"
+    elif user_data_dir and storage_state_path:
+        precondition_error = "Pass either user_data_dir or storage_state_path, not both: a browser profile already holds its own session."
+    if precondition_error:
         return {
             "available": False,
-            "error": "node is not installed",
+            "error": precondition_error,
             "session": {
                 "user_data_dir": user_data_dir,
                 "storage_state_path": storage_state_path,
@@ -6087,7 +6190,7 @@ def trace_runtime_sources(
             },
         }
 
-    env = os.environ.copy()
+    env = node_environment()
     if not env.get("WEB_EMBEDDING_CHROME_PATH"):
         for candidate in DEFAULT_BROWSER_PATHS:
             if Path(candidate).exists():
@@ -6109,6 +6212,7 @@ def trace_runtime_sources(
             str(viewport_height),
             storage_state_output_path or "",
             snapshot_dir or "",
+            "true" if passive else "false",
         ],
         capture_output=True,
         input=_runtime_trace_script(),

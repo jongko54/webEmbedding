@@ -15,7 +15,6 @@ const pythonCandidates = process.env.WEB_EMBEDDING_PYTHON
 
 for (const candidate of pythonCandidates) {
   const result = spawnSync(candidate, [installerPath, ...process.argv.slice(2)], {
-    cwd: repoRoot,
     stdio: "inherit"
   });
 

@@ -32,7 +32,16 @@ The current pipeline is strongest for static and semi-static web pages:
 - iframe-blocked pages that need capture-based reconstruction
 - responsive page snapshots across desktop, tablet, and mobile
 
-It is not a full backend or app-logic clone engine. Login-only screens, app-first or native-app-required services, captcha-heavy sites, maps, games, canvas/WebGL-heavy pages, real-time feeds, payments, booking flows, and private server behavior still need separate handling.
+What to expect outside that range:
+
+| | Supported? |
+| --- | --- |
+| Pages behind a login | Yes, with a browser session you own ([how](#clone-a-page-behind-a-login)). It never logs in for you. |
+| Page scripts and app behavior | No. The snapshot keeps the rendered state and CSS (`:hover`, media queries), not the original JavaScript. |
+| Server behavior (search, payments, booking, live data) | No. It isn't visible from a browser, so no page cloner can copy it. |
+| Captcha and bot-protection bypass | No, by design. |
+| Maps, games, canvas/WebGL | A static frame only. |
+| Native-app-only screens | No. |
 
 Operationally, the repo is now a production-candidate clone engine for URL-based capture and bounded reconstruction: jobs can be queued, network evidence can be replay-audited from HAR artifacts, authenticated dashboard runs can be driven from user-owned browser state, and local gates verify the route corpus, score checks, package contents, and CI wiring. The remaining hard boundary is server-side product behavior, not front-end evidence capture and reconstruction.
 
@@ -101,10 +110,10 @@ Production readiness gates are tracked in `docs/production-pipeline-gates.json`.
 ### Requirements
 
 - Node.js 18 or newer
-- Python 3.9 or newer
-- Chrome or Chromium available locally for Playwright runtime capture
+- Python 3.9 or newer (standard library only)
+- Chrome or Chromium, for browser capture; the package uses `playwright-core` and does not download one
 
-The package uses `playwright-core`; it does not download a browser by itself.
+An MCP host is optional: every tool also runs from the terminal. Check your setup with `npx web-embedding@latest capabilities`. To try URL inspection with nothing installed, connect an MCP client to the [hosted endpoint](#hosted-apps-sdk-intake-endpoint).
 
 Installing this project adds the `source-first-clone` plugin bundle, the `exact-clone-intake` skill, and the MCP server that exposes the URL inspection, capture, rebuild, and verification tools.
 
@@ -139,6 +148,23 @@ You can also run the installer without a global install:
 ```bash
 npx web-embedding install
 ```
+
+### Clone A Page Behind A Login
+
+Pass a session you already own, either a Playwright storage-state file or a browser profile directory made for this purpose (not both):
+
+```bash
+npx playwright open --channel=chrome --save-storage=session.json https://app.example.com   # log in, then close the window
+npx web-embedding@latest clone \
+  --url https://app.example.com/dashboard \
+  --output-dir ./dashboard-clone \
+  --storage-state-path ./session.json
+```
+
+- Capture is passive with a session: it scrolls and hovers but never clicks or types, so it does not change your account.
+- Password fields, one-time codes, card fields, hidden inputs, CSRF tokens, and inline scripts are blanked before anything is saved. Session cookies are written only if you pass `--storage-state-output-path`.
+- The output still contains whatever the page showed you. Treat it as private data.
+- If the site sends you to a login page instead, the command says so, and fails when a session was supplied.
 
 ### Use As An MCP Server
 
@@ -385,7 +411,7 @@ A clone run can produce:
 - `interactions/states.json`
 - `interactions/trace.json`
 - `screenshots/runtime.png`
-- `session/storage-state.json`
+- `session` cookies are never written here; use `--storage-state-output-path` to export them
 - `reproduction/plan.json`
 - `reproduction/evidence-limitations.json`
 - `reproduction/rebuild-prompt.txt`
@@ -541,7 +567,13 @@ For pages that block iframes, `snapshot/index.html` plus `snapshot/assets/` is a
 SingleFile saves a page from a browser extension or CLI; webEmbedding uses the same class of DOM serialization but runs as an MCP tool, decides between embed reuse, snapshot, and rebuild, and verifies the result at three breakpoints. Screenshot-to-code and open-lovable generate new code from an image or scrape with an LLM; webEmbedding starts from the live DOM and CSS, so text, fonts, and layout come from the source instead of being re-imagined.
 
 **What can't it clone?**
-Server behavior (logins, payments, search, real-time data), captcha- or bot-protected pages, closed shadow roots, and canvas/WebGL apps beyond a static frame. Authenticated pages need a user-provided browser session, and you still need the right to reproduce the page.
+Server behavior (payments, search, real-time data), the page's own JavaScript, captcha- or bot-protected pages, closed shadow roots, and canvas/WebGL apps beyond a static frame. You also need the right to reproduce the page.
+
+**Can it clone a page behind a login?**
+Yes, if you supply your own session with `--storage-state-path` or `--user-data-dir`. It does not log in, bypass authentication, or keep your cookies. See [Clone A Page Behind A Login](#clone-a-page-behind-a-login).
+
+**Do I need an MCP client or an AI agent?**
+No. `npx web-embedding@latest clone --url https://example.com --output-dir ./clone` does the same from a terminal. You need Node.js 18+, Python 3.9+, and Chrome or Chromium.
 
 ## License
 

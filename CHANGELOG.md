@@ -1,7 +1,15 @@
 # Changelog
 
-## Unreleased
+## 0.3.14
 
+- Made authenticated capture safe to use: with a supplied session, capture no longer clicks or types on the live page, and password, one-time-code, card, hidden, and CSRF fields plus inline scripts are blanked before anything is saved.
+- Stopped writing live session cookies into the output directory by default. `--storage-state-output-path` still exports them, now with owner-only permissions.
+- A private page is no longer delivered as an iframe of its login page, pages that answer 401/403 without a cookie can be captured with a session, and breakpoints work with a browser profile.
+- `clone` now reports when it landed on a login page, and exits with status 1 when a supplied session was rejected or the browser could not run. Results carry `status`, `warnings`, and `session_check`.
+- Fixed the crash (`Object of type set is not JSON serializable`) that hid the real error when Node, Playwright, or Chrome was missing. `capabilities` now reports a wrong `WEB_EMBEDDING_CHROME_PATH` and finds Playwright's own Chromium.
+- Relative paths passed to the npm command resolve against the current directory instead of the package directory.
+- Fixed `srcset` URLs that contain commas.
+- Clarified supported and unsupported pages, requirements, and terminal-only use in the README and `llms.txt`.
 - Hosted MCP now negotiates the protocol version (2025-06-18, 2025-03-26) instead of always answering 2025-03-26, and rejects unsupported `MCP-Protocol-Version` headers with 400.
 
 ## 0.3.13

@@ -1,5 +1,5 @@
 const SERVER_NAME = "webembedding-remote-intake";
-const SERVER_VERSION = "0.3.13";
+const SERVER_VERSION = "0.3.14";
 // Newest first; Streamable HTTP starts at 2025-03-26.
 const SUPPORTED_PROTOCOL_VERSIONS = ["2025-06-18", "2025-03-26"];
 const SERVER_ICONS = [
