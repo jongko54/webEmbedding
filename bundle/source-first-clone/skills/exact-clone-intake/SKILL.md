@@ -15,7 +15,12 @@ This skill is paired with the `source-first-clone` MCP server. It is meant for g
 
 1. Inspect the reference URL before writing code.
 2. Use MCP tools in this order:
-   - `clone_reference_url` when you want the full URL-to-clone workflow in one pass
+   - `clone_reference_url` when you want the full URL-to-clone workflow in one pass. Match the options to the request:
+     - "just the header", "이 부분만": `selector`
+     - "one file", "파일 하나로": `single_file: true`
+     - "as React / Next", "리액트로": `react: "vite"` or `"next"`
+     - "mobile too", "모바일도": `breakpoint_profiles: ["mobile", "tablet"]`
+   - `clone_site` for several pages of one site
    - `detect_runtime_capabilities` when session-aware capture might be needed
    - `inspect_url`
    - `discover_embed_candidates`
@@ -36,6 +41,8 @@ This skill is paired with the `source-first-clone` MCP server. It is meant for g
 
 ## Output rules
 
+- Hand over the paths under `deliverables`, and relay every message under `warnings`. `status: "failed"` means there is no usable clone.
+- If `session_check.status` is `login-page`, the login page was captured. Ask the user for a session they own; never ask for a password.
 - Do not call a rebuild exact unless it is actually direct source reuse.
 - If an original preview or embed exists, use it instead of recreating the page.
 - If the original source is private, explain what is missing and what permission or export is needed.

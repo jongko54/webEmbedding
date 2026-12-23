@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.0
+
+- `clone --selector <css>` clones one element instead of the page and compares it with the live element.
+- `clone --single-file` writes one HTML file that opens without a server, including SVG icons that `file://` blocks in the folder snapshot. It warns about resources that still load online, such as video and iframes.
+- `clone --react vite|next` converts the captured page into an editable React project split into components.
+- `clone --breakpoints` now merges the tablet and mobile layout that page scripts compute into the snapshot, so it matches at those widths too, and warns about elements it could not match.
+- New `clone-site` command and `clone_site` MCP tool clone several linked pages with working local links. They respect robots.txt, pause between pages, and skip links that look like logout, delete, or add-to-cart.
+- Re-running `clone` into the same folder removes the previous result first; a `react` folder is kept because it may hold your edits.
+- With a session, token parameters in links are blanked as well.
+- `clone` lists the files to use under `deliverables`. The MCP tool accepts the same options (`selector`, `single_file`, `react`).
+
 ## 0.3.14
 
 - Made authenticated capture safe to use: with a supplied session, capture no longer clicks or types on the live page, and password, one-time-code, card, hidden, and CSRF fields plus inline scripts are blanked before anything is saved.

@@ -17,6 +17,7 @@ from .policy import classify_clone_mode
 from .planning import plan_reproduction_path
 from .rebuild_scaffold import build_rebuild_scaffold, persist_rebuild_scaffold
 from .reproduction import build_reproduction_bundle
+from .site_clone import clone_site
 from .verification import verify_fidelity_report
 
 
@@ -169,6 +170,27 @@ def clone_reference_url_tool(arguments: dict[str, Any]) -> dict[str, Any]:
         license_text=arguments.get("license_text"),
         source_signals=arguments.get("source_signals"),
         include_runtime_trace=bool(arguments.get("include_runtime_trace", True)),
+        selector=arguments.get("selector"),
+        single_file=bool(arguments.get("single_file", False)),
+        react=arguments.get("react"),
+    )
+
+
+def clone_site_tool(arguments: dict[str, Any]) -> dict[str, Any]:
+    return clone_site(
+        arguments["url"],
+        arguments["output_dir"],
+        max_pages=int(arguments.get("max_pages", 10)),
+        max_depth=int(arguments.get("max_depth", 2)),
+        include=arguments.get("include"),
+        exclude=arguments.get("exclude"),
+        delay_seconds=float(arguments.get("delay_seconds", 1.0)),
+        wait_seconds=int(arguments.get("wait_seconds", 2)),
+        timeout_seconds=int(arguments.get("timeout_seconds", 20)),
+        storage_state_path=arguments.get("storage_state_path"),
+        viewport_width=int(arguments.get("viewport_width", 1440)),
+        viewport_height=int(arguments.get("viewport_height", 1200)),
+        license_text=arguments.get("license_text"),
     )
 
 
@@ -189,6 +211,9 @@ def _queue_clone_args(arguments: dict[str, Any]) -> dict[str, Any]:
         "license_text",
         "source_signals",
         "include_runtime_trace",
+        "selector",
+        "single_file",
+        "react",
     ):
         if key in arguments and arguments.get(key) is not None:
             clone_args[key] = arguments[key]
@@ -446,8 +471,34 @@ TOOLS = [
                 "exact_requested": {"type": "boolean"},
                 "license_text": {"type": "string"},
                 "source_signals": {"type": "array", "items": {"type": "string"}},
+                "selector": {"type": "string"},
+                "single_file": {"type": "boolean"},
+                "react": {"type": "string", "enum": ["vite", "next"]},
             },
             "required": ["url"],
+        },
+    },
+    {
+        "name": "clone_site",
+        "description": "Clone several pages of one website into a local folder whose internal links work. Use when the user asks to clone or mirror a whole site or multiple pages rather than one URL. Follows same-origin links breadth-first, respects robots.txt, waits between pages, and skips logout, delete, and cart links. Returns the entrypoint, the page list, and what was skipped.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "url": {"type": "string"},
+                "output_dir": {"type": "string"},
+                "max_pages": {"type": "integer", "minimum": 1, "maximum": 50},
+                "max_depth": {"type": "integer", "minimum": 0, "maximum": 10},
+                "include": {"type": "array", "items": {"type": "string"}},
+                "exclude": {"type": "array", "items": {"type": "string"}},
+                "delay_seconds": {"type": "number", "minimum": 0, "maximum": 60},
+                "wait_seconds": {"type": "integer", "minimum": 1, "maximum": 30},
+                "timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 60},
+                "storage_state_path": {"type": "string"},
+                "viewport_width": {"type": "integer", "minimum": 320, "maximum": 3840},
+                "viewport_height": {"type": "integer", "minimum": 240, "maximum": 3840},
+                "license_text": {"type": "string"},
+            },
+            "required": ["url", "output_dir"],
         },
     },
     {
@@ -587,6 +638,14 @@ ARG_DESCRIPTIONS: dict[str, str] = {
     "har_path": "Path to a HAR file, near-HAR JSON, or webEmbedding network/manifest.json to replay from.",
     "requests": "Requests to match against the archive: objects with url and optional method, id, postData. Omit to only summarize the archive.",
     "output_path": "Optional path to write the replay report JSON.",
+    "selector": "CSS selector of one element to clone instead of the whole page, e.g. header, .pricing, #faq. Uses the first match and needs output_dir.",
+    "single_file": "Also write index.single.html: one self-contained HTML file that opens without a server.",
+    "react": "Also write an editable React project built from the captured page: vite or next.",
+    "max_pages": "Maximum number of pages to clone (1-50, default 10).",
+    "max_depth": "How many links away from the start page to follow (default 2).",
+    "include": "Only follow URLs whose path matches one of these glob patterns, e.g. [\"/docs/*\"].",
+    "exclude": "Never follow URLs whose path matches one of these glob patterns.",
+    "delay_seconds": "Pause between pages in seconds (default 1); robots.txt crawl-delay is used when longer.",
     "consume": "When true (default), each recorded response is used once, so repeated identical requests step through the recorded responses in order.",
 }
 
@@ -594,6 +653,8 @@ ARG_DESCRIPTION_OVERRIDES: dict[tuple[str, str], str] = {
     ("generate_embed_snippet", "url"): "URL to embed. It must allow framing; check with inspect_url first.",
     ("enqueue_clone_job", "url"): "Public http(s) URL to clone when the job runs.",
     ("enqueue_clone_job", "output_dir"): "Directory the job writes its clone and reports into.",
+    ("clone_site", "url"): "Start page of the site. Only pages on the same origin are followed.",
+    ("clone_site", "output_dir"): "Folder for the cloned site; must be new, empty, or an earlier clone of the same site.",
     ("run_clone_job", "job_id"): "Job to run; omit to run the next due queued or retry_wait job.",
     ("trace_runtime_sources", "capture_html"): "Return the rendered runtime HTML.",
     ("clone_reference_url", "output_dir"): "Directory for the clone and its evidence; the offline copy is written to snapshot/index.html (serve it over HTTP).",
@@ -628,6 +689,7 @@ TOOL_ANNOTATIONS: dict[str, dict[str, bool]] = {
     "build_reproduction_bundle": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False, "idempotentHint": False},
     "build_rebuild_scaffold": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False, "idempotentHint": False},
     "clone_reference_url": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": True, "idempotentHint": False},
+    "clone_site": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": True, "idempotentHint": False},
     "enqueue_clone_job": {"readOnlyHint": False, "destructiveHint": False, "openWorldHint": False, "idempotentHint": False},
     "list_clone_jobs": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": False, "idempotentHint": True},
     "load_clone_job": {"readOnlyHint": True, "destructiveHint": False, "openWorldHint": False, "idempotentHint": True},
@@ -657,6 +719,7 @@ TOOL_HANDLERS: dict[str, Callable[[dict[str, Any]], dict[str, Any]]] = {
     "build_reproduction_bundle": build_reproduction_bundle_tool,
     "build_rebuild_scaffold": build_rebuild_scaffold_tool,
     "clone_reference_url": clone_reference_url_tool,
+    "clone_site": clone_site_tool,
     "enqueue_clone_job": enqueue_clone_job_tool,
     "list_clone_jobs": list_clone_jobs_tool,
     "load_clone_job": load_clone_job_tool,
