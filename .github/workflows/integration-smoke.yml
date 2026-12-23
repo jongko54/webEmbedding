@@ -63,5 +63,8 @@ jobs:
       - name: Run session capture smoke
         run: npm run check:session-capture:local
 
+      - name: Run snapshot export smokes
+        run: npm run check:snapshot-exports:local
+
       - name: Run exact reuse score gate
         run: npm run check:clone-score-gate:local

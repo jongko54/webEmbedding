@@ -18,8 +18,8 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / "python" / "web_embedding" / "installer.py"
 MARKER = "PRIVATE-MARKER-4711"
-SECRETS = ["AUTHORED-SECRET-1", "SCRIPT-SECRET-2", "CSRF-SECRET-3", "META-SECRET-4", "SHADOW-SECRET-5"]
-COOKIE = "session=LIVE-COOKIE-6"
+SECRETS = ["AUTHORED-SECRET-1", "SCRIPT-SECRET-2", "CSRF-SECRET-3", "META-SECRET-4", "SHADOW-SECRET-5", "LINK-SECRET-6"]
+COOKIE = "session=LIVE-COOKIE-7"
 
 LOGIN = """<!doctype html><title>Login</title><h1>Please log in</h1>
 <form action="/login" method="post"><input name="u"><input type="password" name="p"><button>Log in</button></form>"""
@@ -28,6 +28,7 @@ DASHBOARD = f"""<!doctype html><title>Dashboard</title><meta name="csrf-token" c
 <style>body{{font:16px sans-serif}} .card{{background:#def;padding:20px}}</style>
 <h1 class="card">{MARKER}</h1>
 <input type="hidden" name="csrf" value="{SECRETS[2]}">
+<a href="/account/logoutUser?_csrf={SECRETS[5]}&x=1">Bye</a> <a href="/about?token={SECRETS[5]}">About</a>
 <label>API key <input id="a" type="password" value="{SECRETS[0]}"></label>
 <label>Token <input id="b" type="password"></label>
 <label><input id="toggle" type="checkbox"> Email me</label>
@@ -48,6 +49,7 @@ document.getElementById("note").addEventListener("input", () => hit("note"));
 
 class Site(BaseHTTPRequestHandler):
     writes: list[str] = []
+    visited: list[str] = []
 
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
         return
@@ -63,6 +65,7 @@ class Site(BaseHTTPRequestHandler):
         self.wfile.write(payload)
 
     def do_GET(self) -> None:  # noqa: N802
+        self.visited.append(self.path)
         authenticated = COOKIE in (self.headers.get("Cookie") or "")
         if self.path in ("/dashboard", "/strict"):
             if authenticated:
@@ -82,10 +85,10 @@ class Site(BaseHTTPRequestHandler):
 
 
 def run_clone(
-    url: str, output_dir: Path, *extra: str, env: dict[str, str] | None = None
+    url: str, output_dir: Path, *extra: str, env: dict[str, str] | None = None, command: str = "clone"
 ) -> tuple[int, dict[str, Any], str]:
     completed = subprocess.run(
-        [sys.executable, str(CLI), "clone", "--url", url, "--output-dir", str(output_dir), "--wait-seconds", "1", *extra],
+        [sys.executable, str(CLI), command, "--url", url, "--output-dir", str(output_dir), "--wait-seconds", "1", *extra],
         capture_output=True,
         text=True,
         env={**os.environ, "WEB_EMBEDDING_TELEMETRY": "0", **(env or {})},
@@ -176,6 +179,18 @@ def main() -> int:
             code, payload, stderr = results["expired"]
             expect(code == 1 and payload["status"] == "failed", "an expired session must fail")
             expect("session was not accepted" in stderr, f"expired session message missing: {stderr}")
+
+            expect(payload["deliverables"] == {}, "a rejected session must not deliver the login page")
+
+            site, expired_site = (
+                run_clone(dashboard, temp / f"site-{path.stem}", "--storage-state-path", str(path), "--max-pages", "2", "--delay-seconds", "0", command="clone-site")
+                for path in (state, expired)
+            )
+            expect(site[0] == 0 and site[1]["page_count"] == 1, f"clone-site with a session: {site[2]}")
+            for secret in SECRETS:
+                expect(secret not in json.dumps(site[1]) and not files_containing(temp / "site-state", secret), f"clone-site leaked {secret}")
+            expect(not any("logout" in path for path in Site.visited), "clone-site followed a logout link")
+            expect(expired_site[0] == 1 and "session was not accepted" in expired_site[2], f"clone-site accepted an expired session: {expired_site[2]}")
 
             code, payload, stderr = results["no-session"]
             expect(code == 0 and payload["session_check"]["status"] == "login-page", "login redirect was not reported")

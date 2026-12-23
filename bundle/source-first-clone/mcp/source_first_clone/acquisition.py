@@ -471,6 +471,10 @@ const snapshotDir = runtimeArgs[10] || "";
 // Passive captures observe only: no clicks and no typing on the live page.
 const passiveCapture = String(runtimeArgs[11] || "false") === "true";
 const sessionSupplied = Boolean(userDataDir || storageStatePath);
+// CSS selector: capture only this element.
+const selectionSelector = runtimeArgs[12] || "";
+// "primary" also writes layout.json next to the snapshot; "variant" writes only that file.
+const layoutMode = runtimeArgs[13] || "";
 const fs = require("fs");
 const path = require("path");
 let playwright;
@@ -640,6 +644,17 @@ function redactSensitiveFields(options) {
         // Already executed; inline state often carries tokens and account data.
         element.textContent = "";
         counts.redactedFieldCount += 1;
+      }
+      if (options.sessionSupplied) {
+        for (const name of ["href", "action", "formaction"]) {
+          const value = element.localName === "link" ? null : element.getAttribute(name);
+          if (!value || !value.includes("?")) continue;
+          const cleaned = value.replace(/([?&])([^=&#]*(?:csrf|xsrf|token|secret|signature|session|api[_-]?key|auth)[^=&#]*)=[^&#]*/gi, "$1$2=");
+          if (cleaned !== value) {
+            element.setAttribute(name, cleaned);
+            counts.redactedFieldCount += 1;
+          }
+        }
       }
       if (element.localName !== "input") continue;
       const type = String(element.getAttribute("type") || "").toLowerCase();
@@ -928,9 +943,108 @@ function serializeSnapshotDocument(options) {
   };
 
   const out = [];
+
+  // Layout records let responsive_merge.py match the same element across viewport captures.
+  const layout = [];
+  const layoutIndexes = new WeakMap();
+  // What a variant must be able to restore when only the desktop script touched it.
+  const RESTORABLE_PROPERTIES = [
+    "transform", "margin-top", "margin-right", "margin-bottom", "margin-left", "padding-top", "padding-right",
+    "padding-bottom", "padding-left", "font-size", "line-height", "font-weight", "color", "background-color",
+    "text-align", "float", "clear", "overflow-x", "overflow-y", "z-index", "order", "flex-grow", "flex-shrink",
+    "flex-basis", "flex-direction", "flex-wrap", "justify-content", "align-items", "align-self", "row-gap", "column-gap",
+    "grid-template-columns", "grid-template-rows", "clip-path", "filter", "pointer-events", "white-space", "box-sizing",
+  ];
+  const recordLayout = (element, attrs) => {
+    if (!options.layout || element.getRootNode() !== document || !document.body || !document.body.contains(element)) return;
+    const computed = getComputedStyle(element);
+    const authoredText = authoredStyles && authoredStyles.has(element) ? authoredStyles.get(element) || "" : null;
+    const runtimeText = element.getAttribute("style") || "";
+    const scripted = authoredText !== null && authoredText !== runtimeText;
+    const pairs = (text) => declarations(text).map(([name, value]) => [name, value]);
+    const names = ["display", "visibility", "opacity", ...(options.layout === "variant" ? RESTORABLE_PROPERTIES : [])];
+    const parent = element === document.body ? null : layoutIndexes.get(element.parentElement);
+    layoutIndexes.set(element, layout.length);
+    attrs.set("data-web-embedding-key", String(layout.length));
+    layout.push({
+      parent: parent === undefined ? null : parent,
+      tag: element.localName,
+      id: element.getAttribute("id") || "",
+      className: element.getAttribute("class") || "",
+      text: element.textContent.replace(/\s+/g, " ").trim().slice(0, 80),
+      scripted: scripted ? pairs(runtimeText) : [],
+      authored: scripted ? pairs(authoredText) : [],
+      computed: Object.fromEntries(names.map((name) => [name, computed.getPropertyValue(name)])),
+    });
+  };
+
+  const selected = options.selector ? document.querySelector(options.selector) : null;
+  const selectionAncestors = new Set();
+  for (let node = selected && selected.parentElement; node; node = node.parentElement) selectionAncestors.add(node);
+  const serializeStylesheets = (node) => {
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    if (node.localName === "style" || node.localName === "link") serializeNode(node);
+    else node.querySelectorAll("style, link").forEach((sheet) => serializeNode(sheet));
+  };
+  // Ancestors stay as boxless wrappers so descendant selectors and inheritance still apply.
+  const selectionStyles = () => {
+    const box = selected.getBoundingClientRect();
+    const computed = getComputedStyle(selected);
+    let background = "transparent";
+    for (let node = selected.parentElement; node; node = node.parentElement) {
+      const color = getComputedStyle(node).backgroundColor;
+      if (color && color !== "transparent" && !/, 0\)$/.test(color)) {
+        background = color;
+        break;
+      }
+    }
+    const translateOnly = /^matrix\(1, 0, 0, 1,/.test(computed.transform);
+    const fillsViewport = box.width >= document.documentElement.clientWidth - 1;
+    const size = `${fillsViewport ? "" : `width: ${box.width}px !important; max-width: none !important; `}min-height: ${box.height}px !important; box-sizing: border-box !important; display: ${computed.display} !important;`;
+    return styleTag([
+      "[data-web-embedding-ancestor] { display: contents !important; }",
+      "[data-web-embedding-ancestor]::before, [data-web-embedding-ancestor]::after { content: none !important; }",
+      `html, body { display: block !important; margin: 0 !important; padding: 0 !important; height: auto !important; min-height: 0 !important; background: ${background} !important; }`,
+      "body::before, body::after { content: none !important; }",
+      `[data-web-embedding-selection] { position: relative !important; inset: auto !important; margin: 0 !important; float: none !important;${translateOnly ? " transform: none !important;" : ""} }`,
+      `@media (min-width: ${window.innerWidth}px) { [data-web-embedding-selection] { ${size} } }`,
+    ].join("\n"), " data-web-embedding-selection-layout");
+  };
+  // Same-document references (SVG sprites, gradients) that live outside the selection.
+  const externalDefinitions = () => {
+    const needed = new Map();
+    const collect = (root) => {
+      for (const element of [root, ...root.querySelectorAll("*")]) {
+        const computed = getComputedStyle(element);
+        const styled = ["fill", "stroke", "filter", "mask-image", "clip-path", "marker-start", "marker-mid", "marker-end"]
+          .map((name) => ({ name, value: computed.getPropertyValue(name) }));
+        for (const attr of [...Array.from(element.attributes), ...styled]) {
+          const ids = [];
+          if (element.localName === "use" && /href$/i.test(attr.name) && attr.value.startsWith("#")) ids.push(attr.value.slice(1));
+          for (const match of attr.value.matchAll(/url\(\s*["']?#([^"')\s]+)/g)) ids.push(match[1]);
+          for (const id of ids) {
+            const target = document.getElementById(id);
+            if (!target || needed.has(id) || selected.contains(target) || !(target instanceof SVGElement)) continue;
+            needed.set(id, target);
+            collect(target);
+          }
+        }
+      }
+    };
+    collect(selected);
+    if (!needed.size) return;
+    out.push('<svg aria-hidden="true" style="position:absolute;width:0;height:0;overflow:hidden">');
+    for (const target of needed.values()) serializeNode(target);
+    out.push("</svg>");
+  };
+
   const serializeChildren = (node) => {
     for (const child of Array.from(node.childNodes)) {
-      serializeNode(child);
+      if (selectionAncestors.has(node) && child !== selected && !selectionAncestors.has(child) && child !== document.head) {
+        serializeStylesheets(child);
+      } else {
+        serializeNode(child);
+      }
     }
   };
   const serializeNode = (node) => {
@@ -994,6 +1108,11 @@ function serializeSnapshotDocument(options) {
     if (authoredStyles && authoredStyles.has(element)) {
       splitRuntimeStyle(element, attrs, authoredStyles.get(element));
     }
+    recordLayout(element, attrs);
+    if (element === selected) attrs.set("data-web-embedding-selection", "");
+    if (selectionAncestors.has(element) && element !== document.body && element !== document.documentElement) {
+      attrs.set("data-web-embedding-ancestor", "");
+    }
     if (tag === "img") {
       if (element.currentSrc) attrs.set("src", resolveUrl(element.currentSrc));
       attrs.delete("loading");
@@ -1032,12 +1151,16 @@ function serializeSnapshotDocument(options) {
     if (tag === "head") {
       out.push(`<meta name="web-embedding-snapshot" content="${escapeAttr(location.href)}">`);
     }
-    if (element.shadowRoot) {
+    if (element.shadowRoot && !selectionAncestors.has(element)) {
       stats.shadowRoots += 1;
       out.push(`<template shadowrootmode="${element.shadowRoot.mode || "open"}">`);
       out.push(adoptedStyles(element.shadowRoot));
       serializeChildren(element.shadowRoot);
       out.push("</template>");
+    }
+    // The HTML parser drops a newline right after these tags, so a real leading one must be doubled.
+    if ((tag === "pre" || tag === "textarea") && (tag === "textarea" ? element.value : element.textContent).startsWith("\n")) {
+      out.push("\n");
     }
     if (tag === "textarea") {
       out.push(escapeText(element.value));
@@ -1048,6 +1171,10 @@ function serializeSnapshotDocument(options) {
     }
     if (tag === "head") {
       out.push(adoptedStyles(document));
+    }
+    if (tag === "body" && selected) {
+      externalDefinitions();
+      out.push(selectionStyles());
     }
     if (tag === "body" && runtimeGeometryRules.length) {
       stats.runtimeGeometryElements = runtimeGeometryRules.length;
@@ -1068,7 +1195,40 @@ function serializeSnapshotDocument(options) {
   out.push("<!DOCTYPE html>");
   serializeNode(document.documentElement);
   stats.customElements = customElementNames.size;
-  return { html: out.join(""), stats };
+  return { html: out.join(""), stats, layout };
+}
+
+function writeLayout(snapshotDir, layout) {
+  const layoutPath = path.join(snapshotDir, "layout.json");
+  fs.writeFileSync(layoutPath, JSON.stringify({ viewportWidth, elements: layout }));
+  return layoutPath;
+}
+
+async function writeLayoutOnly(page, snapshotDir) {
+  fs.mkdirSync(snapshotDir, { recursive: true });
+  const serialized = await page.evaluate(serializeSnapshotDocument, { layout: "variant" });
+  return { available: false, requested: true, layoutPath: writeLayout(snapshotDir, serialized.layout) };
+}
+
+// Fails early with a readable reason instead of producing an empty section.
+async function checkSelection(page, selector) {
+  const outcome = await page.evaluate((value) => {
+    let element;
+    try {
+      element = document.querySelector(value);
+    } catch (error) {
+      return `"${value}" is not a valid CSS selector.`;
+    }
+    if (!element) return `No element matches "${value}" on this page.`;
+    if (element === document.body || element === document.documentElement || document.head.contains(element)) {
+      return `"${value}" selects the whole page; run without a selector instead.`;
+    }
+    const box = element.getBoundingClientRect();
+    if (box.width < 1 || box.height < 1) return `"${value}" matches an element that is not visible at this viewport.`;
+    return document.querySelectorAll(value).length;
+  }, selector);
+  if (typeof outcome === "string") throw new Error(outcome);
+  return outcome;
 }
 
 async function writeDocumentSnapshot(page, snapshotAssets, snapshotDir) {
@@ -1096,14 +1256,21 @@ async function writeDocumentSnapshot(page, snapshotAssets, snapshotDir) {
       }
     }
   }
-  const serialized = await page.evaluate(serializeSnapshotDocument, { assetMap, externalCss });
+  const serialized = await page.evaluate(serializeSnapshotDocument, {
+    assetMap,
+    externalCss,
+    selector: selectionSelector,
+    layout: layoutMode === "primary" ? "primary" : null,
+  });
   const indexPath = path.join(snapshotDir, "index.html");
   fs.writeFileSync(indexPath, serialized.html);
+  const layoutPath = layoutMode === "primary" ? writeLayout(snapshotDir, serialized.layout) : null;
   const assetStats = snapshotAssets.stats();
   return {
     available: true,
     path: indexPath,
     root: snapshotDir,
+    layoutPath,
     htmlLength: serialized.html.length,
     assetCount,
     assetBytes: assetStats.totalBytes,
@@ -3636,7 +3803,8 @@ async function captureAccessibilitySnapshot(context, page) {
 
     await page.goto(pageUrl, { waitUntil: "domcontentloaded", timeout: 90000 });
     const readiness = await settlePage(page, networkActivity, waitSeconds);
-    const pageSignals = await redactPage(page);
+    const selectionMatchCount = selectionSelector ? await checkSelection(page, selectionSelector) : null;
+    const pageSignals = { ...(await redactPage(page)), selectionMatchCount };
     const navigationTiming = await page.evaluate(() => {
       const navEntry = performance && typeof performance.getEntriesByType === "function"
         ? performance.getEntriesByType("navigation")[0] || null
@@ -3744,11 +3912,15 @@ async function captureAccessibilitySnapshot(context, page) {
     }, interactionRuntimeSources);
 
     const html = captureHtml ? await page.content() : null;
-    const screenshotBytes = captureScreenshot ? await page.screenshot({ fullPage: true, type: "png" }) : null;
+    const screenshotBytes = !captureScreenshot ? null : selectionSelector
+      ? await (await page.evaluateHandle((value) => document.querySelector(value), selectionSelector)).asElement().screenshot({ type: "png" })
+      : await page.screenshot({ fullPage: true, type: "png" });
     let snapshot = snapshotDir ? { available: false, requested: true } : { available: false, requested: false };
     if (snapshotAssets) {
       try {
-        snapshot = await writeDocumentSnapshot(page, snapshotAssets, snapshotDir);
+        snapshot = layoutMode === "variant"
+          ? await writeLayoutOnly(page, snapshotDir)
+          : await writeDocumentSnapshot(page, snapshotAssets, snapshotDir);
       } catch (error) {
         snapshot = { available: false, requested: true, error: error.message };
       }
@@ -6152,6 +6324,8 @@ def trace_runtime_sources(
     viewport_height: int = 1200,
     snapshot_dir: str | None = None,
     passive: bool = False,
+    selector: str | None = None,
+    layout_mode: str | None = None,
 ) -> dict[str, Any]:
     url = assert_http_url(url)
     # Replaying clicks inside a logged-in session could change the account.
@@ -6213,6 +6387,8 @@ def trace_runtime_sources(
             storage_state_output_path or "",
             snapshot_dir or "",
             "true" if passive else "false",
+            selector or "",
+            layout_mode or "",
         ],
         capture_output=True,
         input=_runtime_trace_script(),

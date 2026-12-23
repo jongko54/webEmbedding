@@ -4,35 +4,35 @@
 
 <!-- mcp-name: io.github.jongko54/web-embedding -->
 
-**webEmbedding clones any web page from its URL for AI coding agents.** Give Claude Code, Codex, Cursor, or any MCP client a URL and it returns a verified clone: the original embed when the page allows it, otherwise a self-contained offline HTML snapshot (inlined CSS, shadow DOM, localized fonts and images) or a bounded rebuild, scored against desktop, tablet, and mobile screenshots of the live page.
-
-Add it to your agent in one line:
+**webEmbedding clones web pages from their URL, for AI coding agents and for the terminal.** It opens the live page in real Chrome, writes a local copy with its styles, fonts, and images, and compares the two with screenshots so you know how close it is.
 
 ```bash
 claude mcp add web-embedding -- npx -y web-embedding@latest mcp   # Claude Code
 codex mcp add web-embedding -- npx -y web-embedding@latest mcp    # Codex CLI
+npx web-embedding@latest clone --url https://example.com --output-dir ./clone   # no agent needed
 ```
 
-Then ask: *"Clone https://example.com into ./clone and tell me the fidelity score."* (Machine-readable summary for LLMs: [`llms.txt`](./llms.txt).)
+Then ask your agent for what you want:
 
-`webEmbedding` is a source-first website cloning engine: it captures live pages with Playwright, replays network evidence from HAR artifacts, rebuilds only when direct reuse is blocked, and self-verifies the result.
+| Ask for | Option | You get |
+| --- | --- | --- |
+| "Clone this page" | `clone` | `snapshot/index.html` with its CSS, fonts, and images, plus a fidelity report |
+| "Make it one file I can send" | `--single-file` | `index.single.html`, opens with a double click; video and iframes stay online |
+| "Just the header" | `--selector "header"` | Only that element, checked against the live one |
+| "Turn it into React" | `--react vite` or `--react next` | An editable project split into components |
+| "It should match on mobile too" | `--breakpoints mobile tablet` | The tablet and mobile layout merged into the same page, with a warning for anything that could not be |
+| "Clone the docs section" | `clone-site --max-pages 10` | Several pages with working local links |
+| "A page behind my login" | `--storage-state-path` | The page as your session sees it ([details](#clone-a-page-behind-a-login)) |
 
-It ships as a Skill + MCP server. Instead of asking a model to "clone this site" from a screenshot, it inspects the URL, chooses a reuse or rebuild route, captures DOM/runtime HTML/styles/assets/network traces, generates bounded frontend reconstruction artifacts, and checks the output with visual, DOM, computed-style, interaction, and responsive-breakpoint verification.
+When the original page allows framing, you also get a ready-to-paste embed of the original. A machine-readable summary for LLMs is in [`llms.txt`](./llms.txt).
 
 ![webEmbedding Skill and MCP workflow](./docs/assets/webembedding-skill-mcp-card.png)
 
 GitHub listing, social preview, and launch-copy recommendations are in [`docs/github-listing.md`](./docs/github-listing.md).
 
-## Current Status
+## What Works And What Doesn't
 
-The current pipeline is strongest for static and semi-static web pages:
-
-- company, brand, marketing, and documentation pages
-- public landing pages
-- iframe-blocked pages that need capture-based reconstruction
-- responsive page snapshots across desktop, tablet, and mobile
-
-What to expect outside that range:
+It works best on pages that are mostly content: company, brand, marketing, and documentation sites, landing pages, and pages that block iframes. Outside that range:
 
 | | Supported? |
 | --- | --- |
@@ -43,22 +43,20 @@ What to expect outside that range:
 | Maps, games, canvas/WebGL | A static frame only. |
 | Native-app-only screens | No. |
 
-Operationally, the repo is now a production-candidate clone engine for URL-based capture and bounded reconstruction: jobs can be queued, network evidence can be replay-audited from HAR artifacts, authenticated dashboard runs can be driven from user-owned browser state, and local gates verify the route corpus, score checks, package contents, and CI wiring. The remaining hard boundary is server-side product behavior, not front-end evidence capture and reconstruction.
-
 ## Measured Checkpoints
 
-Local benchmark runs from this repo (`scripts/check_clone_quality_bench.py`, mobile + tablet breakpoints, 2026-10-28):
+Each page is cloned, rendered again, and compared with the live page at 1440, 768, and 390 px (`scripts/check_clone_quality_bench.py`, 0.4.0, 2026-12-23, one run each on a laptop):
 
-| URL | Path | Score | Wall time |
+| Page | Pixels that differ (desktop / tablet / mobile) | Overall score | Time |
 | --- | --- | --- | --- |
-| `https://developer.mozilla.org/en-US/` | runtime snapshot | root `99`, visual `100`, mobile `99`, tablet `99` | ~34 s |
-| `https://lit.dev/` (web components / shadow DOM) | runtime snapshot | root `99`, visual `100`, mobile `98`, tablet `98` | ~40 s |
-| `https://www.mozilla.org/` | runtime snapshot | root `95`, visual `100`, mobile `95`, tablet `95` | ~43 s (was ~160 s) |
-| `https://www.python.org` | runtime snapshot | root `98`, visual `100`, mobile `98`, tablet `94` | ~226 s (was ~1011 s, failed at `73`) |
-| `https://www.example.com` | exact reuse | ready `yes` | — |
+| `developer.mozilla.org/en-US/` | 0% / 0% / 0% | 99 | 34 s |
+| `lit.dev` (web components) | 0% / 0% / 0% | 99 | 38 s |
+| `www.mozilla.org` | 0.07% / 0.04% / 0.08% | 95 | 44 s |
+| `www.python.org` (script-driven layout) | 0.7% / 0.8% / 0.7% | 93 | 34 s |
 
-These are generated by the local self-verify pipeline, not manually assigned ratings. Earlier bounded-rebuild previews embedded the reference screenshot, which inflated their visual score; the runtime snapshot renders real DOM and CSS, and every row above was also checked by side-by-side screenshot review. Known gap: layouts that page scripts compute for viewports other than the captured one (for example masonry footers) can still drift at tablet width.
-The reproducible commands and score thresholds are tracked in `docs/benchmark-evidence.json`.
+"Pixels that differ" is measured on screenshots scaled to 360 px wide. The overall score also weighs DOM, computed styles, and interactions, so it can be below 100 when the page looks identical. Live pages change, so your numbers will vary.
+
+CI checks older, looser thresholds, listed in `docs/benchmark-evidence.json`.
 Production readiness gates are tracked in `docs/production-pipeline-gates.json`.
 
 ## Core Features
@@ -149,6 +147,27 @@ You can also run the installer without a global install:
 npx web-embedding install
 ```
 
+### Recipes
+
+```bash
+# One HTML file, with tablet and mobile layout merged in
+npx web-embedding@latest clone --url https://lit.dev/ --output-dir ./lit \
+  --breakpoints mobile tablet --single-file
+
+# Only the site footer, as a React project
+npx web-embedding@latest clone --url https://www.python.org --output-dir ./footer \
+  --selector "footer.main-footer" --react vite
+
+# Up to 10 linked documentation pages
+npx web-embedding@latest clone-site --url https://lit.dev/docs/ --output-dir ./lit-docs \
+  --max-pages 10 --include "/docs/*"
+```
+
+- **Snapshot:** serve the folder over HTTP (`python3 -m http.server -d ./lit/snapshot`); browsers block some SVG icons on `file://`. The single file has no such limit. It lists any resource that still loads from the internet.
+- **`--selector`:** takes any CSS selector and uses the first match, with a warning when several elements match. Elements inside a web component's shadow root can't be selected.
+- **`--react`:** a mechanical conversion of the rendered page into JSX components, one stylesheet, and local assets. It looks the same and is yours to edit, but menus, sliders, and other scripted behavior are not recreated. Run `npm install && npm run dev` in the `react` folder. An existing `react` folder is never overwritten.
+- **`clone-site`:** follows same-origin links only, respects robots.txt, waits between pages, skips links that look like logout, delete, or add-to-cart, and stops at 50 pages.
+
 ### Clone A Page Behind A Login
 
 Pass a session you already own, either a Playwright storage-state file or a browser profile directory made for this purpose (not both):
@@ -162,7 +181,7 @@ npx web-embedding@latest clone \
 ```
 
 - Capture is passive with a session: it scrolls and hovers but never clicks or types, so it does not change your account.
-- Password fields, one-time codes, card fields, hidden inputs, CSRF tokens, and inline scripts are blanked before anything is saved. Session cookies are written only if you pass `--storage-state-output-path`.
+- Password fields, one-time codes, card fields, hidden inputs, CSRF tokens, token parameters in links, and inline scripts are blanked before anything is saved. Session cookies are written only if you pass `--storage-state-output-path`.
 - The output still contains whatever the page showed you. Treat it as private data.
 - If the site sends you to a login page instead, the command says so, and fails when a session was supplied.
 
@@ -388,6 +407,13 @@ node ./bin/web-embedding.mjs clone \
 ```
 
 ```bash
+node ./bin/web-embedding.mjs clone-site \
+  --url https://lit.dev/ \
+  --output-dir ./.tmp/site-lit \
+  --max-pages 4
+```
+
+```bash
 node ./bin/web-embedding.mjs verify \
   --reference-bundle ./.tmp/reference/capture.json \
   --candidate-bundle ./.tmp/candidate/capture.json
@@ -395,8 +421,12 @@ node ./bin/web-embedding.mjs verify \
 
 ## Output Artifacts
 
-A clone run can produce:
+The printed JSON lists what to use under `deliverables`. The rest is evidence:
 
+- `snapshot/index.html`, `snapshot/assets/`: the clone
+- `index.single.html`: with `--single-file`
+- `react/`: with `--react`
+- `section-reference.png`, `section-clone.png`: the live element and its clone, with `--selector`
 - `capture.json`
 - `pipeline-run-manifest.json`
 - `dom/snapshot.json`

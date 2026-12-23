@@ -8,9 +8,18 @@ Use it when a user gives a URL and asks to clone, copy, recreate, mirror, embed,
 
 Limits: it reproduces the rendered page (HTML, CSS, assets), not the page's JavaScript or server behavior. Pages behind a login work when the user supplies their own session (`storage_state_path` or `user_data_dir`); capture then never clicks or types, and password and token fields are blanked. Captcha and bot-protection bypass are not supported by design.
 
+Common requests:
+
+- One HTML file that opens without a server: `clone --single-file` (MCP: `single_file: true`)
+- One element only: `clone --selector "header"` (MCP: `selector`)
+- Editable React project: `clone --react vite` or `next` (MCP: `react`)
+- Tablet and mobile layout: `clone --breakpoints mobile tablet` (MCP: `breakpoint_profiles`)
+- Several pages of a site: `clone-site --max-pages 10` (MCP: `clone_site`)
+
 ## MCP tools
 
-- `clone_reference_url`: one-call clone of a URL (inspect, capture, reuse or snapshot/rebuild, self-verify); returns the clone entrypoint, output directory, and fidelity scores.
+- `clone_reference_url`: one-call clone of a URL (inspect, capture, reuse or snapshot/rebuild, self-verify); returns the files to use under `deliverables`, warnings, and fidelity scores.
+- `clone_site`: clone several linked pages of one site into a folder with working local links; respects robots.txt.
 - `audit_reference_url`: browser-free preflight; says whether the page can be embedded as-is, needs local capture, needs a login session, or should be blocked.
 - `inspect_url`, `discover_embed_candidates`: frame policy and reusable embed/source URLs.
 - `generate_embed_snippet`: iframe snippet for HTML or Next.js.

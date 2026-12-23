@@ -35,6 +35,9 @@ mirrored, archived as a faithful offline copy, embedded, or checked for visual f
 Tool choice:
 - clone_reference_url: default for "clone/copy this page" — runs inspect, capture, rebuild, \
 and self-verify in one call and returns the clone path plus scores.
+- clone_reference_url options: selector clones one element ("just the header"), single_file writes \
+one HTML file that opens without a server, react writes an editable Vite or Next project.
+- clone_site: several linked pages of one site.
 - audit_reference_url: cheap preflight (no browser) to check whether reuse, local capture, \
 login, or manual review is needed.
 - inspect_url / discover_embed_candidates: frame policy and reusable embed/source URLs.

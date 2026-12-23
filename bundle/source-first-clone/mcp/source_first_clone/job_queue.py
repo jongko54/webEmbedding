@@ -502,6 +502,9 @@ class JobQueue:
         result = runner(**args)
         if not isinstance(result, dict):
             raise JobQueueError("clone runner must return a JSON object")
+        if result.get("status") == "failed" and not isinstance(result.get("pipeline_run_manifest"), dict):
+            # Without a manifest there is nothing to classify, and the job would count as succeeded.
+            raise JobQueueError("; ".join(result.get("warnings") or []) or "clone failed")
         return result
 
     def _finish_exception(

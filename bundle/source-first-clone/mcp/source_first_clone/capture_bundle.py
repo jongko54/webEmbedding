@@ -13,6 +13,7 @@ from .acquisition import inspect_reference, trace_runtime_sources
 from .constants import BREAKPOINT_PROFILES, CAPTURE_SCHEMA_VERSION
 from .failure_taxonomy import network_replay_readiness
 from .policy import classify_clone_mode
+from .responsive_merge import merge_responsive_snapshot
 from .session_check import check_captured_page
 
 
@@ -76,6 +77,15 @@ def capture_reference_bundle(
         breakpoint_profiles=breakpoint_profiles,
     )
 
+    capture_snapshot = bool(exact_requested and capture_html and runtime_output_dir)
+
+    def variant_layout_path(request: dict[str, Any]) -> Path:
+        return runtime_output_dir / "breakpoints" / request["name"] / "snapshot" / "layout.json"
+
+    if capture_snapshot:
+        # A failed capture must not fall back to the layout of an earlier run.
+        for request in breakpoint_requests:
+            variant_layout_path(request).unlink(missing_ok=True)
     bundle_payload = _build_capture_bundle(
         url=url,
         static=static,
@@ -92,7 +102,8 @@ def capture_reference_bundle(
         viewport_height=viewport_height,
         runtime_output_dir=runtime_output_dir,
         breakpoint_name="primary",
-        capture_snapshot=bool(exact_requested and capture_html and runtime_output_dir),
+        capture_snapshot=capture_snapshot,
+        layout_mode="primary" if breakpoint_requests else None,
         passive=passive,
     )
     bundle_payload["session_check"] = check_captured_page(url, bundle_payload["runtime"], session_supplied=session_supplied)
@@ -116,6 +127,8 @@ def capture_reference_bundle(
                 viewport_height=request["height"],
                 runtime_output_dir=variant_output_dir,
                 breakpoint_name=request["name"],
+                capture_snapshot=capture_snapshot,
+                layout_mode="variant",
                 passive=passive,
             )
             if variant_output_dir:
@@ -127,6 +140,16 @@ def capture_reference_bundle(
         # Chrome locks a profile directory, so captures that share one run in turn.
         with ThreadPoolExecutor(max_workers=1 if user_data_dir else len(breakpoint_requests)) as executor:
             variant_summaries = list(executor.map(capture_variant, breakpoint_requests))
+
+        snapshot = ((bundle_payload["runtime"].get("captures") or {}).get("snapshot")) or {}
+        if snapshot.get("available") and runtime_output_dir:
+            snapshot["responsive"] = merge_responsive_snapshot(
+                runtime_output_dir / "snapshot",
+                [
+                    {**request, "layout_path": variant_layout_path(request)}
+                    for request in breakpoint_requests
+                ],
+            )
 
         fully_captured = all(summary.get("available") for summary in variant_summaries)
         bundle_payload["breakpoints"] = {
@@ -197,6 +220,7 @@ def _build_capture_bundle(
     runtime_output_dir: Path | None,
     breakpoint_name: str,
     capture_snapshot: bool = False,
+    layout_mode: str | None = None,
     passive: bool = False,
 ) -> dict[str, Any]:
     runtime_request = {
@@ -223,6 +247,7 @@ def _build_capture_bundle(
             viewport_width=viewport_width,
             viewport_height=viewport_height,
             snapshot_dir=str(runtime_output_dir / "snapshot") if capture_snapshot and runtime_output_dir else None,
+            layout_mode=layout_mode,
             passive=passive,
         )
         if include_runtime_trace

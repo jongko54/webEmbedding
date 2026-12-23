@@ -338,7 +338,7 @@ def telemetry_properties_for_args(
                 "dry_run": bool(getattr(args, "dry_run", False)),
             }
         )
-    elif command in {"inspect", "audit", "capture", "reproduce", "clone", "queue"}:
+    elif command in {"inspect", "audit", "capture", "reproduce", "clone", "clone-site", "queue"}:
         properties.update(
             {
                 "breakpoint_count": len(getattr(args, "breakpoints", []) or []),
@@ -1275,12 +1275,41 @@ def command_clone(args: argparse.Namespace) -> int:
         exact_requested=not args.not_exact,
         license_text=args.license_text,
         source_signals=args.source_signals,
+        selector=args.selector,
+        single_file=args.single_file,
+        react=args.react,
     )
     payload = result if args.full_json else compact_clone_result(result)
     print(json.dumps(payload, indent=2))
     for warning in result.get("warnings") or []:
         print(f"warning: {warning}", file=sys.stderr)
     return 1 if result.get("status") == "failed" else 0
+
+
+def command_clone_site(args: argparse.Namespace) -> int:
+    load_capture_api()
+    from source_first_clone.site_clone import clone_site
+
+    result = clone_site(
+        args.url,
+        args.output_dir,
+        max_pages=args.max_pages,
+        max_depth=args.max_depth,
+        include=args.include,
+        exclude=args.exclude,
+        delay_seconds=args.delay_seconds,
+        wait_seconds=args.wait_seconds,
+        timeout_seconds=args.timeout_seconds,
+        storage_state_path=args.storage_state_path,
+        viewport_width=args.viewport_width,
+        viewport_height=args.viewport_height,
+        license_text=args.license_text,
+    )
+    print(json.dumps(result, indent=2, ensure_ascii=False))
+    for warning in [result.get("error"), *(result.get("warnings") or [])]:
+        if warning:
+            print(f"warning: {warning}", file=sys.stderr)
+    return 0 if result.get("available") else 1
 
 
 def compact_scaffold_result(result: dict[str, Any]) -> dict[str, Any]:
@@ -1350,6 +1379,9 @@ def queue_clone_args_from_args(args: argparse.Namespace) -> dict[str, Any]:
         "license_text": args.license_text,
         "source_signals": args.source_signals,
         "include_runtime_trace": not bool(args.skip_runtime_trace),
+        "selector": args.selector,
+        "single_file": bool(args.single_file),
+        "react": args.react,
     }
 
 
@@ -1555,8 +1587,27 @@ def build_parser() -> argparse.ArgumentParser:
     clone_parser.add_argument("--skip-html", action="store_true", help="Do not save runtime HTML.")
     clone_parser.add_argument("--skip-screenshot", action="store_true", help="Do not save runtime screenshot.")
     clone_parser.add_argument("--not-exact", action="store_true", help="Mark the request as approximate instead of exact.")
+    clone_parser.add_argument("--selector", help="Clone only the first element matching this CSS selector, e.g. header or .pricing.")
+    clone_parser.add_argument("--single-file", action="store_true", help="Also write index.single.html, one HTML file that opens without a server.")
+    clone_parser.add_argument("--react", choices=["vite", "next"], help="Also write an editable React project.")
     clone_parser.add_argument("--full-json", action="store_true", help="Print the full clone payload.")
     clone_parser.set_defaults(func=command_clone)
+
+    site_parser = subparsers.add_parser("clone-site", help="Clone several linked pages of one site into a folder with working local links.")
+    site_parser.add_argument("--url", required=True, help="Start page. Only same-origin links are followed.")
+    site_parser.add_argument("--output-dir", required=True, help="New or empty folder, or an earlier clone of the same site.")
+    site_parser.add_argument("--max-pages", type=int, default=10, help="Maximum number of pages (1-50).")
+    site_parser.add_argument("--max-depth", type=int, default=2, help="How many links away from the start page to follow.")
+    site_parser.add_argument("--include", nargs="*", help="Only follow paths matching these glob patterns, e.g. '/docs/*'.")
+    site_parser.add_argument("--exclude", nargs="*", help="Never follow paths matching these glob patterns.")
+    site_parser.add_argument("--delay-seconds", type=float, default=1.0, help="Pause between pages.")
+    site_parser.add_argument("--wait-seconds", type=int, default=2, help="Upper bound for each page readiness wait.")
+    site_parser.add_argument("--timeout-seconds", type=int, default=20, help="Static fetch timeout in seconds.")
+    site_parser.add_argument("--storage-state-path", help="Existing Playwright storage state JSON to apply.")
+    site_parser.add_argument("--viewport-width", type=int, default=1440, help="Capture viewport width.")
+    site_parser.add_argument("--viewport-height", type=int, default=1200, help="Capture viewport height.")
+    site_parser.add_argument("--license-text", help="Optional license text for policy classification.")
+    site_parser.set_defaults(func=command_clone_site)
 
     scaffold_parser = subparsers.add_parser("scaffold", help="Generate a bounded rebuild scaffold from an existing capture bundle JSON.")
     scaffold_parser.add_argument("--capture-bundle", required=True, help="Path to a capture bundle JSON file.")
@@ -1602,6 +1653,9 @@ def build_parser() -> argparse.ArgumentParser:
     queue_enqueue_parser.add_argument("--skip-html", action="store_true", help="Do not save runtime HTML.")
     queue_enqueue_parser.add_argument("--skip-screenshot", action="store_true", help="Do not save runtime screenshot.")
     queue_enqueue_parser.add_argument("--not-exact", action="store_true", help="Mark the request as approximate instead of exact.")
+    queue_enqueue_parser.add_argument("--selector", help="Clone only the first element matching this CSS selector.")
+    queue_enqueue_parser.add_argument("--single-file", action="store_true", help="Also write index.single.html.")
+    queue_enqueue_parser.add_argument("--react", choices=["vite", "next"], help="Also write an editable React project.")
     queue_enqueue_parser.add_argument("--max-attempts", type=int, default=2, help="Maximum worker attempts before terminal failure.")
     queue_enqueue_parser.add_argument("--retry-delay-seconds", type=int, default=30, help="Initial retry delay for retryable failures.")
     queue_enqueue_parser.set_defaults(func=command_queue)
