@@ -1,6 +1,6 @@
 {
   "name": "web-embedding",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "mcpName": "io.github.jongko54/web-embedding",
   "description": "MCP server + Skill that clones any web page from its URL into a verified offline HTML copy, embed, or rebuild for AI coding agents (Claude Code, Codex, Cursor).",
   "type": "module",
@@ -44,7 +44,7 @@
     "web-embedding": "bin/web-embedding.mjs"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=20"
   },
   "files": [
     "server.json",
@@ -129,6 +129,6 @@
     "check:remote-mcp:local": "npm --prefix deploy/vercel-mcp run smoke"
   },
   "dependencies": {
-    "playwright-core": "^1.59.1"
+    "playwright-core": "^1.66.1"
   }
 }

@@ -141,6 +141,7 @@ def _run_checked(command: list[str], cwd: Path, log_path: Path, timeout: int = 3
     log_path.parent.mkdir(parents=True, exist_ok=True)
     env = os.environ.copy()
     env["NPM_CONFIG_CACHE"] = str(cwd / ".npm-cache")
+    env["NEXT_TELEMETRY_DISABLED"] = "1"
     with log_path.open("w") as handle:
         process = subprocess.run(
             command,
@@ -185,8 +186,9 @@ def _serve_next_runtime(runtime_root: Path, renderer_dir: Path) -> Iterator[str]
     start_log = renderer_dir / "runtime-start.log"
     env = os.environ.copy()
     env["NPM_CONFIG_CACHE"] = str(runtime_root / ".npm-cache")
+    env["NEXT_TELEMETRY_DISABLED"] = "1"
     if not (runtime_root / "node_modules").exists():
-        _run_checked(["npm", "install", "--no-fund", "--no-audit"], runtime_root, install_log, timeout=600)
+        _run_checked(["npm", "install", "--ignore-scripts", "--no-fund", "--no-audit"], runtime_root, install_log, timeout=600)
     _run_checked(["npm", "run", "build"], runtime_root, build_log, timeout=600)
     port = _reserve_port()
     start_log.parent.mkdir(parents=True, exist_ok=True)

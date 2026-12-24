@@ -2,7 +2,7 @@
 
 > MCP server and Agent Skill that clones a web page from its URL for AI coding agents (Claude Code, Codex, Cursor, any MCP client). It captures the live page in real Chromium, reuses the original embed when framing is allowed, otherwise writes a self-contained offline HTML snapshot (inlined CSS, declarative shadow DOM, localized fonts/images) or a bounded rebuild, and verifies the clone against desktop, tablet, and mobile screenshots. MIT licensed, npm package `web-embedding`, MCP registry name `io.github.jongko54/web-embedding`.
 
-Install: `claude mcp add web-embedding -- npx -y web-embedding@latest mcp` (Claude Code) or `codex mcp add web-embedding -- npx -y web-embedding@latest mcp` (Codex). Also works without an MCP client: `npx web-embedding@latest clone --url https://example.com --output-dir ./clone`. Requires Node 18+, Python 3.9+, and a local Chrome/Chromium. Hosted read-only intake (nothing to install): https://webembedding-jongkos-mcp.vercel.app/mcp
+Install: `claude mcp add web-embedding -- npx -y web-embedding@latest mcp` (Claude Code) or `codex mcp add web-embedding -- npx -y web-embedding@latest mcp` (Codex). Also works without an MCP client: `npx web-embedding@latest clone --url https://example.com --output-dir ./clone`. Requires Node 20+, Python 3.9+, and a local Chrome/Chromium. Hosted read-only intake (nothing to install): https://webembedding-jongkos-mcp.vercel.app/mcp
 
 Use it when a user gives a URL and asks to clone, copy, recreate, mirror, embed, or save a faithful offline copy of a page, or to score how closely an implementation matches a reference page. Do not use it for scraping or summarizing content, original designs without a reference URL, or bypassing logins, paywalls, captchas, or licenses.
 

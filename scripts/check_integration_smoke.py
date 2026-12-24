@@ -1518,6 +1518,36 @@ def assert_network_redaction_semantics() -> None:
         raise AssertionError("network redaction marker was not persisted")
 
 
+def assert_plugin_runs_alone(plugin_root: Path, temp_root: Path) -> None:
+    """The plugin copy must find its browser driver without this checkout or a global web-embedding."""
+    bin_dir = temp_root / "plugin-only-bin"
+    bin_dir.mkdir()
+    (bin_dir / "node").symlink_to(shutil.which("node"))
+    env = {key: value for key, value in os.environ.items() if key != "NODE_PATH"}
+    env["PATH"] = str(bin_dir)
+    code = "import json; from source_first_clone.acquisition import detect_runtime_capabilities as d; print(json.dumps(d()))"
+
+    def probe() -> dict:
+        completed = subprocess.run(
+            [sys.executable, "-B", "-c", code],
+            cwd=temp_root,
+            env={**env, "PYTHONPATH": str(plugin_root / "mcp")},
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+        return json.loads(completed.stdout)
+
+    report = probe()
+    if not report["playwright_core_installed"]:
+        raise AssertionError(f"installed plugin cannot load playwright-core: {report}")
+    (plugin_root / "node_modules").rename(plugin_root / "node_modules.off")
+    report = probe()
+    if report["playwright_core_installed"] or f'npm ci --ignore-scripts --prefix "{plugin_root}"' not in " ".join(report["install_hints"]):
+        raise AssertionError(f"missing playwright-core did not produce a usable fix: {report}")
+    (plugin_root / "node_modules.off").rename(plugin_root / "node_modules")
+
+
 def main() -> int:
     root = repo_root()
     assert_exact_ready_semantics(root)
@@ -1573,6 +1603,9 @@ def main() -> int:
     doctor_payload = json.loads(doctor.stdout)
     if not doctor_payload.get("plugin_exists") or not doctor_payload.get("marketplace_entry"):
         raise AssertionError(f"doctor did not report a complete install: {doctor_payload}")
+    if not doctor_payload.get("browser_driver_installed"):
+        raise AssertionError(f"install left the plugin without playwright-core: {doctor_payload}")
+    assert_plugin_runs_alone(Path(doctor_payload["plugin_root"]), temp_root)
 
     clone_dir = temp_root / "clone-example"
     clone_output = temp_root / "clone-example-output.json"

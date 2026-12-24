@@ -48,6 +48,16 @@ def should_promote_direct_iframe(final_url: str, platform_adapter: dict[str, Any
     return True
 
 
+PLUGIN_ROOT = Path(__file__).resolve().parents[2]
+
+
+def playwright_install_hint() -> str:
+    """Command that adds the browser driver to this copy of the plugin, from its lockfile when it has one."""
+    if (PLUGIN_ROOT / "package-lock.json").is_file():
+        return f'Run `npm ci --ignore-scripts --prefix "{PLUGIN_ROOT}"` to install playwright-core for this plugin.'
+    return "Run `npm install -g web-embedding@latest`, which includes playwright-core."
+
+
 def node_environment() -> dict[str, str]:
     """Environment for `node -`, which otherwise resolves playwright-core only from the caller's cwd."""
     env = os.environ.copy()
@@ -95,7 +105,7 @@ def detect_runtime_capabilities() -> dict[str, Any]:
 
     if not node_path:
         report["missing_dependencies"].append("node")
-        report["install_hints"].append("Install Node.js 18+ to enable runtime capture.")
+        report["install_hints"].append("Install Node.js 20+ to enable runtime capture.")
         return report
 
     node_script = r"""
@@ -123,6 +133,8 @@ console.log(JSON.stringify(out));
         env=node_environment(),
     )
     payload = completed.stdout.strip()
+    # Playwright exits at load time when Node.js is older than it supports, and says so on stderr.
+    probe_error = " ".join(completed.stderr.split())[:300] if completed.returncode else ""
     if payload:
         try:
             parsed = json.loads(payload)
@@ -139,7 +151,7 @@ console.log(JSON.stringify(out));
         report["supported_session_modes"] = ["ephemeral", "persistent", "storage-state"]
     else:
         report["missing_dependencies"].append("playwright or playwright-core")
-        report["install_hints"].append("Run `npm install playwright-core` or `npm install playwright` in the repo.")
+        report["install_hints"].append(probe_error or playwright_install_hint())
 
     if not report["browser_available"]:
         report["missing_dependencies"].append("browser binary")
@@ -6333,7 +6345,7 @@ def trace_runtime_sources(
     configured_browser = os.environ.get("WEB_EMBEDDING_CHROME_PATH")
     precondition_error = None
     if shutil.which("node") is None:
-        precondition_error = "node is not installed. Install Node.js 18+ to enable browser capture."
+        precondition_error = "node is not installed. Install Node.js 20+ to enable browser capture."
     elif configured_browser and not Path(configured_browser).exists():
         precondition_error = f"WEB_EMBEDDING_CHROME_PATH points to a missing file: {configured_browser}"
     elif user_data_dir and storage_state_path:
@@ -6401,6 +6413,9 @@ def trace_runtime_sources(
     if not payload:
         return {"available": False, "error": "runtime trace produced no output"}
     try:
-        return json.loads(payload)
+        trace = json.loads(payload)
     except json.JSONDecodeError:
-        return {"available": False, "raw_output": payload}
+        return {"available": False, "error": " ".join(payload.split())[:300], "raw_output": payload}
+    if trace.get("error") == "playwright or playwright-core is not installed":
+        trace["error"] += f". {playwright_install_hint()}"
+    return trace

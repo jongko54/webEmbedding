@@ -3,7 +3,7 @@
   "name": "io.github.jongko54/web-embedding",
   "title": "webEmbedding",
   "description": "Clone any web page from a URL into a verified offline HTML copy, embed, or rebuild.",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "websiteUrl": "https://github.com/jongko54/webEmbedding#readme",
   "icons": [
     {
@@ -25,7 +25,7 @@
     {
       "registryType": "npm",
       "identifier": "web-embedding",
-      "version": "0.4.0",
+      "version": "0.4.1",
       "transport": {
         "type": "stdio"
       },

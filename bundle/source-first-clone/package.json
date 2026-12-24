@@ -1,0 +1,9 @@
+{
+  "name": "source-first-clone-plugin",
+  "private": true,
+  "description": "Runtime dependency of the source-first-clone plugin: drives the locally installed Chrome. No browser is downloaded.",
+  "license": "MIT",
+  "dependencies": {
+    "playwright-core": "1.66.1"
+  }
+}

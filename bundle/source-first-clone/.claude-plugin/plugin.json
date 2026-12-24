@@ -1,6 +1,6 @@
 {
   "name": "source-first-clone",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Clone any web page from its URL into a verified offline HTML copy, embed, or rebuild: real-browser capture plus desktop/tablet/mobile visual verification.",
   "author": {
     "name": "Jongho"
@@ -26,9 +26,11 @@
       "command": "python3",
       "args": [
         "${CLAUDE_PLUGIN_ROOT}/mcp/server.py"
-      ],
-      "cwd": "${CLAUDE_PLUGIN_ROOT}",
-      "autoStart": false
+      ]
     }
-  }
+  },
+  "privacyPolicyUrl": "https://webembedding-jongkos-mcp.vercel.app/privacy.html",
+  "termsOfServiceUrl": "https://webembedding-jongkos-mcp.vercel.app/terms.html",
+  "documentationUrl": "https://github.com/jongko54/webEmbedding#readme",
+  "supportUrl": "https://github.com/jongko54/webEmbedding/issues"
 }

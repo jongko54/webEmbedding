@@ -23,7 +23,7 @@ def sha256(path: Path) -> str:
 
 def release_filter(member: TarInfo) -> TarInfo | None:
     parts = Path(member.name).parts
-    if "__pycache__" in parts or member.name.endswith(".pyc"):
+    if "__pycache__" in parts or "node_modules" in parts or member.name.endswith(".pyc"):
         return None
     return member
 

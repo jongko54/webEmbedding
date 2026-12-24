@@ -107,7 +107,7 @@ Production readiness gates are tracked in `docs/production-pipeline-gates.json`.
 
 ### Requirements
 
-- Node.js 18 or newer
+- Node.js 20 or newer
 - Python 3.9 or newer (standard library only)
 - Chrome or Chromium, for browser capture; the package uses `playwright-core` and does not download one
 
@@ -247,6 +247,19 @@ Claude Code users can add the marketplace from GitHub with:
 /plugin marketplace add jongko54/webEmbedding
 /plugin install source-first-clone@webembedding
 ```
+
+Claude Code installs the plugin's one npm dependency, `playwright-core`, from the plugin's lockfile, so `npm` must be on your `PATH`. `web-embedding install` does the same for Codex. If a clone still reports that `playwright-core` is not installed, run the `npm ci` command it prints.
+
+### What The Plugin Runs, Fetches, And Stores
+
+- **Runs locally:** a Python MCP server, Node.js, and your installed Chrome or Chromium. Clones are previewed on a temporary `127.0.0.1` server.
+- **Fetches from the web:** the URLs you name, the files those pages load, and, for `clone_site`, `robots.txt` and linked pages on the same site.
+- **Fetches from npm:** `playwright-core` when the plugin is installed. A page that no simpler renderer can reproduce is also checked in a generated Next.js project, which installs pinned `next`, `react`, and `react-dom` into the output folder. Install scripts and Next.js telemetry are turned off.
+- **Reads only if you pass it:** a browser profile or a Playwright storage state file. Passwords, one-time codes, and tokens are blanked before a page is saved.
+- **Stores:** results in the output folder you choose, and nothing on a remote server.
+- **Sends:** the plugin sends no telemetry. The separate npm command has [opt-in telemetry](#opt-in-telemetry), off by default.
+
+Clone only pages you own or may copy. The tool does not bypass logins, paywalls, or CAPTCHAs. See the [privacy notes](docs/privacy.md).
 
 AI auto-selection expectations and golden prompts live in `docs/ai-distribution.md` and `evals/ai-selection/webembedding-golden-prompts.json`.
 
@@ -603,7 +616,7 @@ Server behavior (payments, search, real-time data), the page's own JavaScript, c
 Yes, if you supply your own session with `--storage-state-path` or `--user-data-dir`. It does not log in, bypass authentication, or keep your cookies. See [Clone A Page Behind A Login](#clone-a-page-behind-a-login).
 
 **Do I need an MCP client or an AI agent?**
-No. `npx web-embedding@latest clone --url https://example.com --output-dir ./clone` does the same from a terminal. You need Node.js 18+, Python 3.9+, and Chrome or Chromium.
+No. `npx web-embedding@latest clone --url https://example.com --output-dir ./clone` does the same from a terminal. You need Node.js 20+, Python 3.9+, and Chrome or Chromium.
 
 ## License
 

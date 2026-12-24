@@ -6,9 +6,9 @@ import re
 
 
 SERVER_NAME = "source-first-clone"
-SERVER_VERSION = "0.4.0"
-USER_AGENT = "webEmbedding/0.4.0"
-CAPTURE_SCHEMA_VERSION = "0.4.0"
+SERVER_VERSION = "0.4.1"
+USER_AGENT = "webEmbedding/0.4.1"
+CAPTURE_SCHEMA_VERSION = "0.4.1"
 DEFAULT_BROWSER_PATHS = [
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
     "/Applications/Chromium.app/Contents/MacOS/Chromium",
