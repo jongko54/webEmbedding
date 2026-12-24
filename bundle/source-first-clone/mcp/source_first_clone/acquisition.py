@@ -48,6 +48,20 @@ def should_promote_direct_iframe(final_url: str, platform_adapter: dict[str, Any
     return True
 
 
+PLUGIN_ROOT = Path(__file__).resolve().parents[2]
+
+
+def playwright_install_hint() -> str:
+    """Command that adds the browser driver to this copy of the plugin, from its lockfile when it has one."""
+    if (PLUGIN_ROOT / "package-lock.json").is_file():
+        return f'Run `npm ci --ignore-scripts --prefix "{PLUGIN_ROOT}"` to install playwright-core for this plugin.'
+    return "Run `npm install -g web-embedding@latest`, which includes playwright-core."
+
+
+def absolute(path: str | None) -> str:
+    return os.path.abspath(path) if path else ""
+
+
 def node_environment() -> dict[str, str]:
     """Environment for `node -`, which otherwise resolves playwright-core only from the caller's cwd."""
     env = os.environ.copy()
@@ -63,6 +77,13 @@ def node_environment() -> dict[str, str]:
             if (modules / "playwright-core").is_dir() or (modules / "playwright").is_dir():
                 if str(modules) not in paths:
                     paths.append(str(modules))
+                break
+    if not paths:
+        # Last resort: the project the user works in. Its version may be too old, so ours wins when present.
+        for folder in (Path.cwd(), *Path.cwd().parents):
+            modules = folder / "node_modules"
+            if (modules / "playwright-core").is_dir() or (modules / "playwright").is_dir():
+                paths.append(str(modules))
                 break
     if paths:
         env["NODE_PATH"] = os.pathsep.join(paths)
@@ -95,7 +116,7 @@ def detect_runtime_capabilities() -> dict[str, Any]:
 
     if not node_path:
         report["missing_dependencies"].append("node")
-        report["install_hints"].append("Install Node.js 18+ to enable runtime capture.")
+        report["install_hints"].append("Install Node.js 20+ to enable runtime capture.")
         return report
 
     node_script = r"""
@@ -121,8 +142,11 @@ console.log(JSON.stringify(out));
         text=True,
         check=False,
         env=node_environment(),
+        cwd=PLUGIN_ROOT,  # Node searches its working folder first; the user's project may hold another Playwright.
     )
     payload = completed.stdout.strip()
+    # Playwright exits at load time when Node.js is older than it supports, and says so on stderr.
+    probe_error = " ".join(completed.stderr.split())[:300] if completed.returncode else ""
     if payload:
         try:
             parsed = json.loads(payload)
@@ -138,8 +162,8 @@ console.log(JSON.stringify(out));
     if report["playwright_installed"] or report["playwright_core_installed"]:
         report["supported_session_modes"] = ["ephemeral", "persistent", "storage-state"]
     else:
-        report["missing_dependencies"].append("playwright or playwright-core")
-        report["install_hints"].append("Run `npm install playwright-core` or `npm install playwright` in the repo.")
+        report["missing_dependencies"].append("node 20 or newer" if "requires Node.js" in probe_error else "playwright or playwright-core")
+        report["install_hints"].append(probe_error or playwright_install_hint())
 
     if not report["browser_available"]:
         report["missing_dependencies"].append("browser binary")
@@ -6333,7 +6357,7 @@ def trace_runtime_sources(
     configured_browser = os.environ.get("WEB_EMBEDDING_CHROME_PATH")
     precondition_error = None
     if shutil.which("node") is None:
-        precondition_error = "node is not installed. Install Node.js 18+ to enable browser capture."
+        precondition_error = "node is not installed. Install Node.js 20+ to enable browser capture."
     elif configured_browser and not Path(configured_browser).exists():
         precondition_error = f"WEB_EMBEDDING_CHROME_PATH points to a missing file: {configured_browser}"
     elif user_data_dir and storage_state_path:
@@ -6378,14 +6402,14 @@ def trace_runtime_sources(
             url,
             str(wait_seconds),
             pattern,
-            user_data_dir or "",
-            storage_state_path or "",
+            absolute(user_data_dir),
+            absolute(storage_state_path),
             "true" if capture_html else "false",
             "true" if capture_screenshot else "false",
             str(viewport_width),
             str(viewport_height),
-            storage_state_output_path or "",
-            snapshot_dir or "",
+            absolute(storage_state_output_path),
+            absolute(snapshot_dir),
             "true" if passive else "false",
             selector or "",
             layout_mode or "",
@@ -6395,12 +6419,16 @@ def trace_runtime_sources(
         text=True,
         check=False,
         env=env,
+        cwd=PLUGIN_ROOT,
     )
 
     payload = completed.stdout.strip() or completed.stderr.strip()
     if not payload:
         return {"available": False, "error": "runtime trace produced no output"}
     try:
-        return json.loads(payload)
+        trace = json.loads(payload)
     except json.JSONDecodeError:
-        return {"available": False, "raw_output": payload}
+        return {"available": False, "error": " ".join(payload.split())[:300], "raw_output": payload}
+    if trace.get("error") == "playwright or playwright-core is not installed":
+        trace["error"] += f". {playwright_install_hint()}"
+    return trace

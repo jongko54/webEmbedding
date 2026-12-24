@@ -590,7 +590,71 @@ def copy_bundle(source_dir: Path, target_dir: Path, force: bool, dry_run: bool) 
         return
 
     target_dir.parent.mkdir(parents=True, exist_ok=True)
-    shutil.copytree(source_dir, target_dir, copy_function=shutil.copy2)
+    shutil.copytree(
+        source_dir,
+        target_dir,
+        copy_function=shutil.copy2,
+        ignore=shutil.ignore_patterns("node_modules", "__pycache__"),
+    )
+
+
+def install_plugin_dependencies(plugin_root: Path, dry_run: bool) -> bool:
+    """Install the locked browser driver into the plugin copy, which cannot see this package's node_modules."""
+    command = ["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund", "--global=false"]
+    if dry_run:
+        print(f"[dry-run] install plugin dependencies: {' '.join(command)} (in {plugin_root})")
+        return True
+    npm = shutil.which("npm")
+    error = "npm was not found"
+    if npm:
+        print("Installing playwright-core from npm...", flush=True)
+        try:
+            completed = subprocess.run(
+                [npm, *command[1:]],
+                cwd=plugin_root,
+                capture_output=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=180,
+                check=False,
+            )
+            if completed.returncode == 0:
+                return True
+            error = " ".join(completed.stderr.split())[:300] or f"npm exited with {completed.returncode}"
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            error = str(exc)
+        # A partial download would look installed.
+        shutil.rmtree(plugin_root / "node_modules", ignore_errors=True)
+    print(
+        f"warning: could not install playwright-core, which page capture needs: {error}\n"
+        "  To retry:\n"
+        f'  npm ci --ignore-scripts --prefix "{plugin_root}"',
+        file=sys.stderr,
+    )
+    return False
+
+
+def locked_driver_version(plugin_root: Path) -> str | None:
+    try:
+        lock = json.loads((plugin_root / "package-lock.json").read_text(encoding="utf-8"))
+        return lock["packages"]["node_modules/playwright-core"]["version"]
+    except (OSError, ValueError, KeyError):
+        return None
+
+
+def installed_driver_version(plugin_root: Path) -> str | None:
+    try:
+        return json.loads((plugin_root / "node_modules/playwright-core/package.json").read_text(encoding="utf-8"))["version"]
+    except (OSError, ValueError, KeyError):
+        return None
+
+
+def copy_existing_driver(plugin_root: Path, destination: Path) -> bool:
+    """Keep a driver that is already on this machine, so a reinstall works offline."""
+    if installed_driver_version(plugin_root) is None:
+        return False
+    shutil.copytree(plugin_root / "node_modules", destination, symlinks=True)
+    return True
 
 
 def safe_extract_archive(archive: tarfile.TarFile, destination: Path) -> None:
@@ -644,8 +708,19 @@ def command_install(args: argparse.Namespace) -> int:
     bundle_source, temp_root = resolve_bundle_source(args.bundle_dir, args.bundle_archive)
 
     try:
-        copy_bundle(bundle_source, paths.plugin_root, force=args.force, dry_run=args.dry_run)
-        install_marketplace_entry(paths, dry_run=args.dry_run)
+        with tempfile.TemporaryDirectory(prefix="web-embedding-driver-") as holding:
+            kept = Path(holding) / "node_modules"
+            has_driver = args.force and not args.dry_run and copy_existing_driver(paths.plugin_root, kept)
+            copy_bundle(bundle_source, paths.plugin_root, force=args.force, dry_run=args.dry_run)
+            install_marketplace_entry(paths, dry_run=args.dry_run)
+            modules = paths.plugin_root / "node_modules"
+            if has_driver:
+                shutil.copytree(kept, modules, symlinks=True)
+            driver = installed_driver_version(paths.plugin_root)
+            if driver is None or driver != locked_driver_version(paths.plugin_root):
+                if not install_plugin_dependencies(paths.plugin_root, dry_run=args.dry_run) and has_driver:
+                    shutil.copytree(kept, modules, symlinks=True)
+                    print(f"  Kept the playwright-core {driver} that was already installed.", file=sys.stderr)
         if args.telemetry or args.no_telemetry or args.telemetry_endpoint is not None:
             configure_telemetry(
                 paths.home_root,
@@ -691,6 +766,7 @@ def command_doctor(args: argparse.Namespace) -> int:
         "home_root": str(paths.home_root),
         "plugin_root": str(paths.plugin_root),
         "plugin_exists": plugin_exists,
+        "browser_driver_installed": installed_driver_version(paths.plugin_root) is not None,
         "marketplace_path": str(paths.marketplace_path),
         "marketplace_exists": marketplace_exists,
         "marketplace_entry": marketplace_entry,

@@ -51,10 +51,10 @@ def assert_release_archive_clean(archive_path: Path) -> None:
         bad_members = [
             member.name
             for member in archive.getmembers()
-            if "__pycache__" in Path(member.name).parts or member.name.endswith(".pyc")
+            if {"__pycache__", "node_modules"} & set(Path(member.name).parts) or member.name.endswith(".pyc")
         ]
     if bad_members:
-        raise AssertionError(f"release archive contains generated Python cache files: {bad_members[:5]}")
+        raise AssertionError(f"release archive contains generated files: {bad_members[:5]}")
 
 
 def assert_dist_contents(dist_dir: Path) -> None:
@@ -1518,6 +1518,44 @@ def assert_network_redaction_semantics() -> None:
         raise AssertionError("network redaction marker was not persisted")
 
 
+def assert_plugin_runs_alone(installed_plugin: Path) -> None:
+    """The plugin copy must find its browser driver without this checkout or a global web-embedding."""
+    # Outside the checkout: Node and the engine both search parent folders for node_modules.
+    with tempfile.TemporaryDirectory(prefix="plugin alone ") as directory:
+        temp_root = Path(directory).resolve()
+        plugin_root = temp_root / "plugin"
+        shutil.copytree(installed_plugin, plugin_root, symlinks=True)
+        check_plugin_alone(plugin_root, temp_root)
+
+
+def check_plugin_alone(plugin_root: Path, temp_root: Path) -> None:
+    bin_dir = temp_root / "plugin-only-bin"
+    bin_dir.mkdir()
+    (bin_dir / "node").symlink_to(shutil.which("node"))
+    env = {key: value for key, value in os.environ.items() if key != "NODE_PATH"}
+    env["PATH"] = str(bin_dir)
+    code = "import json; from source_first_clone.acquisition import detect_runtime_capabilities as d; print(json.dumps(d()))"
+
+    def probe() -> dict:
+        completed = subprocess.run(
+            [sys.executable, "-B", "-c", code],
+            cwd=temp_root,
+            env={**env, "PYTHONPATH": str(plugin_root / "mcp")},
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+        return json.loads(completed.stdout)
+
+    report = probe()
+    if not report["playwright_core_installed"]:
+        raise AssertionError(f"installed plugin cannot load playwright-core: {report}")
+    (plugin_root / "node_modules").rename(plugin_root / "node_modules.off")
+    report = probe()
+    if report["playwright_core_installed"] or f'npm ci --ignore-scripts --prefix "{plugin_root}"' not in " ".join(report["install_hints"]):
+        raise AssertionError(f"missing playwright-core did not produce a usable fix: {report}")
+
+
 def main() -> int:
     root = repo_root()
     assert_exact_ready_semantics(root)
@@ -1573,6 +1611,9 @@ def main() -> int:
     doctor_payload = json.loads(doctor.stdout)
     if not doctor_payload.get("plugin_exists") or not doctor_payload.get("marketplace_entry"):
         raise AssertionError(f"doctor did not report a complete install: {doctor_payload}")
+    if not doctor_payload.get("browser_driver_installed"):
+        raise AssertionError(f"install left the plugin without playwright-core: {doctor_payload}")
+    assert_plugin_runs_alone(Path(doctor_payload["plugin_root"]))
 
     clone_dir = temp_root / "clone-example"
     clone_output = temp_root / "clone-example-output.json"

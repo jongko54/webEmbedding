@@ -24,7 +24,7 @@ Environment controls are documented in `docs/telemetry.md`.
 
 ## Network Access
 
-When you run capture, inspect, clone, benchmark, queue worker, or HAR replay commands, the tool may make network requests to URLs you provide and to their referenced resources. Review the target site's terms, license, and access requirements before capture or reproduction.
+When you run capture, inspect, clone, benchmark, queue worker, or HAR replay commands, the tool may make network requests to URLs you provide and to their referenced resources. Installing the plugin downloads `playwright-core` from npm, and verifying a clone in a generated Next.js project downloads `next`, `react`, `react-dom`, `typescript`, type packages, and their dependencies from npm. Review the target site's terms, license, and access requirements before capture or reproduction.
 
 ## Hosted Apps SDK Intake
 
