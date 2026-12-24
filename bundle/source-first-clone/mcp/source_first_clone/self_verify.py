@@ -53,6 +53,12 @@ def _runtime_package_json() -> dict[str, Any]:
             "react": "19.2.5",
             "react-dom": "19.2.5",
         },
+        # Without these, `next build` installs the latest versions itself.
+        "devDependencies": {
+            "typescript": "5.9.3",
+            "@types/react": "19.3.4",
+            "@types/node": "22.20.8",
+        },
     }
 
 
@@ -141,6 +147,7 @@ def _run_checked(command: list[str], cwd: Path, log_path: Path, timeout: int = 3
     log_path.parent.mkdir(parents=True, exist_ok=True)
     env = os.environ.copy()
     env["NPM_CONFIG_CACHE"] = str(cwd / ".npm-cache")
+    env["NPM_CONFIG_IGNORE_SCRIPTS"] = "true"
     env["NEXT_TELEMETRY_DISABLED"] = "1"
     with log_path.open("w") as handle:
         process = subprocess.run(
@@ -188,7 +195,7 @@ def _serve_next_runtime(runtime_root: Path, renderer_dir: Path) -> Iterator[str]
     env["NPM_CONFIG_CACHE"] = str(runtime_root / ".npm-cache")
     env["NEXT_TELEMETRY_DISABLED"] = "1"
     if not (runtime_root / "node_modules").exists():
-        _run_checked(["npm", "install", "--ignore-scripts", "--no-fund", "--no-audit"], runtime_root, install_log, timeout=600)
+        _run_checked(["npm", "install", "--include=dev", "--no-fund", "--no-audit"], runtime_root, install_log, timeout=600)
     _run_checked(["npm", "run", "build"], runtime_root, build_log, timeout=600)
     port = _reserve_port()
     start_log.parent.mkdir(parents=True, exist_ok=True)

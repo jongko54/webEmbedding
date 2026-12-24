@@ -58,6 +58,10 @@ def playwright_install_hint() -> str:
     return "Run `npm install -g web-embedding@latest`, which includes playwright-core."
 
 
+def absolute(path: str | None) -> str:
+    return os.path.abspath(path) if path else ""
+
+
 def node_environment() -> dict[str, str]:
     """Environment for `node -`, which otherwise resolves playwright-core only from the caller's cwd."""
     env = os.environ.copy()
@@ -73,6 +77,13 @@ def node_environment() -> dict[str, str]:
             if (modules / "playwright-core").is_dir() or (modules / "playwright").is_dir():
                 if str(modules) not in paths:
                     paths.append(str(modules))
+                break
+    if not paths:
+        # Last resort: the project the user works in. Its version may be too old, so ours wins when present.
+        for folder in (Path.cwd(), *Path.cwd().parents):
+            modules = folder / "node_modules"
+            if (modules / "playwright-core").is_dir() or (modules / "playwright").is_dir():
+                paths.append(str(modules))
                 break
     if paths:
         env["NODE_PATH"] = os.pathsep.join(paths)
@@ -131,6 +142,7 @@ console.log(JSON.stringify(out));
         text=True,
         check=False,
         env=node_environment(),
+        cwd=PLUGIN_ROOT,  # Node searches its working folder first; the user's project may hold another Playwright.
     )
     payload = completed.stdout.strip()
     # Playwright exits at load time when Node.js is older than it supports, and says so on stderr.
@@ -150,7 +162,7 @@ console.log(JSON.stringify(out));
     if report["playwright_installed"] or report["playwright_core_installed"]:
         report["supported_session_modes"] = ["ephemeral", "persistent", "storage-state"]
     else:
-        report["missing_dependencies"].append("playwright or playwright-core")
+        report["missing_dependencies"].append("node 20 or newer" if "requires Node.js" in probe_error else "playwright or playwright-core")
         report["install_hints"].append(probe_error or playwright_install_hint())
 
     if not report["browser_available"]:
@@ -6390,14 +6402,14 @@ def trace_runtime_sources(
             url,
             str(wait_seconds),
             pattern,
-            user_data_dir or "",
-            storage_state_path or "",
+            absolute(user_data_dir),
+            absolute(storage_state_path),
             "true" if capture_html else "false",
             "true" if capture_screenshot else "false",
             str(viewport_width),
             str(viewport_height),
-            storage_state_output_path or "",
-            snapshot_dir or "",
+            absolute(storage_state_output_path),
+            absolute(snapshot_dir),
             "true" if passive else "false",
             selector or "",
             layout_mode or "",
@@ -6407,6 +6419,7 @@ def trace_runtime_sources(
         text=True,
         check=False,
         env=env,
+        cwd=PLUGIN_ROOT,
     )
 
     payload = completed.stdout.strip() or completed.stderr.strip()

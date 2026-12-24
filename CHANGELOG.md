@@ -5,7 +5,8 @@
 - Fixed cloning from a plugin-only install. The plugin now ships a lockfile for `playwright-core`, so Claude Code installs it with the plugin and `web-embedding install` installs it for Codex. Before, capture failed unless the npm package was also installed globally.
 - When `playwright-core` is missing, tools print the exact command that fixes this copy of the plugin, and `doctor` reports `browser_driver_installed`.
 - Corrected the Node.js requirement to 20 or newer. New installs already received a Playwright release that refuses Node.js 18; that error is now shown instead of a missing-package message.
-- The generated Next.js check no longer runs npm install scripts or Next.js telemetry.
+- The generated Next.js check no longer runs npm install scripts or Next.js telemetry, and installs a fixed TypeScript version instead of the latest one.
+- Capture uses the plugin's own Playwright even when the current project has a different version.
 - Added the plugin icon, policy and support links, and a README section on what the plugin runs, fetches, and stores.
 
 ## 0.4.0

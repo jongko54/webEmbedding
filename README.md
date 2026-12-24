@@ -248,14 +248,14 @@ Claude Code users can add the marketplace from GitHub with:
 /plugin install source-first-clone@webembedding
 ```
 
-Claude Code installs the plugin's one npm dependency, `playwright-core`, from the plugin's lockfile, so `npm` must be on your `PATH`. `web-embedding install` does the same for Codex. If a clone still reports that `playwright-core` is not installed, run the `npm ci` command it prints.
+Claude Code installs the plugin's one npm dependency, `playwright-core`, from the plugin's lockfile, so `npm` must be on your `PATH`. `web-embedding install` does the same for Codex, but `codex plugin add` straight from GitHub does not. If a clone reports that `playwright-core` is not installed, run the `npm ci` command it prints.
 
 ### What The Plugin Runs, Fetches, And Stores
 
 - **Runs locally:** a Python MCP server, Node.js, and your installed Chrome or Chromium. Clones are previewed on a temporary `127.0.0.1` server.
 - **Fetches from the web:** the URLs you name, the files those pages load, and, for `clone_site`, `robots.txt` and linked pages on the same site.
-- **Fetches from npm:** `playwright-core` when the plugin is installed. A page that no simpler renderer can reproduce is also checked in a generated Next.js project, which installs pinned `next`, `react`, and `react-dom` into the output folder. Install scripts and Next.js telemetry are turned off.
-- **Reads only if you pass it:** a browser profile or a Playwright storage state file. Passwords, one-time codes, and tokens are blanked before a page is saved.
+- **Fetches from npm:** `playwright-core` when the plugin is installed. When the offline snapshot is missing or fails verification, the clone is also checked in a generated Next.js project, which installs `next`, `react`, `react-dom`, `typescript`, React and Node type packages, and their dependencies into the output folder. Install scripts and Next.js telemetry are turned off.
+- **Reads only if you pass it:** a browser profile or a Playwright storage state file. Password fields and fields marked as one-time codes or card details are always blanked before a page is saved. With a session you supply, hidden fields, inline scripts, and common token parameters in links are blanked too. Review the output before sharing it.
 - **Stores:** results in the output folder you choose, and nothing on a remote server.
 - **Sends:** the plugin sends no telemetry. The separate npm command has [opt-in telemetry](#opt-in-telemetry), off by default.
 
